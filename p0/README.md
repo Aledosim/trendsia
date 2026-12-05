@@ -90,7 +90,23 @@ para outros formatos (como PDF) fora da renderização padrão estão além do e
 
 ## Limitações Conhecidas (Técnicas)
 
-*(Em desenvolvimento)*
+Nesta iteração inicial do projeto, aplicam-se as seguintes limitações conhecidas:
+
+- **Escopo de substituição simples de campos:** neste primeiro momento, o fluxo principal está
+deliberadamente limitado à substituição direta de campos da planilha no documento base, sem regras
+condicionais ou instruções adicionais em linguagem natural.
+- **Nomes de colunas sem espaços:** os nomes das colunas da planilha de entrada (`.xlsx`) não podem
+conter espaços em branco (ex.: usar `Nome_Aluno` em vez de `Nome do Aluno`).
+- **Interface de linha de comando (CLI) para persona leiga:** por se tratar de um projeto de estudo
+em fase inicial, a ferramenta é operada via linha de comando (CLI), embora a usuária-alvo (como a
+persona Ana) em tese não tenha familiaridade técnica para executar programas em terminal. A
+interface gráfica está prevista para etapas futuras.
+- **Preservação de formatação do Word:** a verificação e preservação de formatação visual do
+documento (estilos, negrito, tabelas, cabeçalhos etc.) não é garantida nem testada nesta iteração,
+ficando planejada para uma estória dedicada.
+- **Tempo de execução (desempenho):** não há garantia nem validação de tempo máximo de resposta do
+processamento nesta iteração; critérios de desempenho e *timeout* serão tratados em uma iteração
+futura.
 
 ## Link para o Vídeo
 
