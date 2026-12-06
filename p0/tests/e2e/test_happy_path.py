@@ -8,7 +8,7 @@ from docx import Document
 from docxtpl import DocxTemplate
 from pytest import fixture
 
-TESTS_DIR = Path(__file__).resolve().parent
+TESTS_DIR = Path(__file__).resolve().parents[1]
 PROJECT_DIR = TESTS_DIR.parent
 
 
