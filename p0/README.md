@@ -74,7 +74,49 @@ para outros formatos (como PDF) fora da renderização padrão estão além do e
 
 ## Configuração do Acesso ao LLM e Indicação dos Testes
 
-*(Em desenvolvimento)*
+### Gateway para a LLM Institucional (`llm-proxy`)
+
+A LLM institucional (`https://llm-internal.softex:9001`) é acessível apenas a partir da rede interna
+de containers hospedados em `https://devel-llm.eastus.cloudapp.azure.com`. Para permitir que a
+aplicação local se comunique com ela usando uma API compatível com o padrão OpenAI, o diretório
+`llm-proxy/` fornece um container leve baseado em Nginx (`nginx:stable-alpine`).
+
+#### Build, testes automatizados e empacotamento
+
+Execute o script único abaixo (requer `docker`, `openssl` e `curl`):
+
+```bash
+./llm-proxy/build.sh
+```
+
+O script realiza quatro etapas automaticamente:
+1. Faz o build da imagem `llm-proxy:latest`.
+2. Executa os testes automatizados locais (recusa de inicialização sem `PROXY_API_KEY`, validação do
+token `Bearer`, proxy HTTPS para certificado autoassinado, rota `/health` e gravação de logs em JSON
+sem vazamento de credenciais em `/persistent/logs`).
+3. Salva a imagem em `llm-proxy/dist/llm-proxy.tar` via `docker save`.
+4. Gera uma `PROXY_API_KEY` aleatória segura e exibe na tela a porta e o bloco de variáveis de
+ambiente (`VARIAVEL=valor`, uma por linha) prontos para copiar e colar na interface web do servidor
+institucional, além dos comandos `curl` de verificação.
+
+#### Variáveis de ambiente do container `llm-proxy`
+
+| Variável | Padrão | Obrigatória | Descrição |
+| :--- | :--- | :---: | :--- |
+| `PROXY_API_KEY` | *(gerada pelo `build.sh`)* | **Sim** | Token exigido no header `Authorization: Bearer <PROXY_API_KEY>` em `/v1/*` |
+| `PORT` | `8080` | Não | Porta interna do Nginx (deve coincidir com o campo de porta na interface web) |
+| `UPSTREAM_URL` | `https://llm-internal.softex:9001` | Não | Endereço interno da LLM institucional |
+| `UPSTREAM_API_KEY` | `anything` | Não | Token repassado ao servidor interno no header `Authorization` |
+| `PROXY_TIMEOUT` | `300s` | Não | Tempo limite de leitura e envio para a LLM |
+| `LOG_DIR` | `/persistent/logs` | Não | Diretório onde `access.log` (JSON Lines) e `error.log` são persistidos |
+| `CLIENT_MAX_BODY_SIZE` | `20m` | Não | Tamanho máximo permitido para o corpo das requisições |
+
+#### Rotas expostas pelo container
+
+- `GET /health` — retorna `{"status":"ok"}` (`200 OK`) sem exigir autenticação, útil para validar a porta pública dinâmica atribuída ao container.
+- `/v1/*` — exige `Authorization: Bearer <PROXY_API_KEY>` e encaminha as chamadas para `${UPSTREAM_URL}/v1/*`.
+
+*(A configuração do arquivo `.env` da aplicação, o uso de LLM local para desenvolvimento e a execução dos testes da CLI serão detalhados nas próximas etapas.)*
 
 ## Execução
 
