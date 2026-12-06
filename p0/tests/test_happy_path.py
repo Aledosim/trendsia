@@ -2,6 +2,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 from docx import Document
 from docx.document import Document as DocxDocument
 from pytest import fixture
@@ -30,6 +31,7 @@ def docx_esperado(fixtures_dir: Path) -> DocxDocument:
     return Document(fixtures_dir / "docx_esperado.docx")  # type: ignore[arg-type]
 
 
+@pytest.mark.e2e
 def test_happy_path(
     tmp_path: Path,
     docx_entrada: Path,
