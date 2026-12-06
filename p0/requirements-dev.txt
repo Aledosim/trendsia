@@ -1,2 +1,4 @@
 pytest
 python-docx
+openpyxl
+docxtpl
