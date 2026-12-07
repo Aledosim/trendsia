@@ -1,2 +1,166 @@
+"""Adaptador de infraestrutura para provedores de LLM compatíveis com a API OpenAI."""
+
+import ssl
+import time
+from collections.abc import Callable
+
+from openai import (
+    APIConnectionError,
+    APIStatusError,
+    APITimeoutError,
+    AuthenticationError,
+    DefaultHttpxClient,
+    OpenAI,
+)
+
+from gerador_templates.nucleo.erros import LLMError
+
+CallbackRetentativa = Callable[[int, int, str], None]
+
+
+class _ErroTransitorioLLM(Exception):
+    """Sinaliza falha temporária elegível para retentativa explícita."""
+
+
+def _contem_erro_ssl(exc: BaseException) -> bool:
+    """Verifica na cadeia de exceções se a causa raiz foi falha de certificado/TLS."""
+    atual: BaseException | None = exc
+    visitados: set[int] = set()
+    while atual is not None and id(atual) not in visitados:
+        if isinstance(atual, ssl.SSLError):
+            return True
+        visitados.add(id(atual))
+        atual = atual.__cause__ or atual.__context__
+    return False
+
+
+def _validar_numero(
+    valor: object,
+    nome: str,
+    *,
+    apenas_int: bool = False,
+    minimo_exclusivo: float | None = None,
+    minimo_inclusivo: float | None = None,
+) -> int | float:
+    # Em Python, bool é subclasse de int (isinstance(True, int) == True),
+    # por isso precisamos rejeitar bool explicitamente.
+    if apenas_int:
+        if isinstance(valor, bool) or not isinstance(valor, int):
+            raise TypeError(f"{nome} deve ser um número inteiro.")
+        numero: int | float = valor
+    else:
+        if isinstance(valor, bool) or not isinstance(valor, int | float):
+            raise TypeError(f"{nome} deve ser um número (int ou float).")
+        numero = float(valor)
+
+    if minimo_exclusivo is not None and numero <= minimo_exclusivo:
+        raise ValueError(f"{nome} deve ser maior que {minimo_exclusivo}.")
+    if minimo_inclusivo is not None and numero < minimo_inclusivo:
+        raise ValueError(f"{nome} deve ser maior ou igual a {minimo_inclusivo}.")
+    return numero
+
+
 class OpenAILLMClient:
-    pass
+    """Cliente OpenAI-compatível com retentativas explícitas e tradução de erros."""
+
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        model: str,
+        *,
+        timeout: float = 300.0,
+        verify_ssl: bool = True,
+        temperature: float = 0.0,
+        max_tentativas: int = 3,
+        espera_entre_tentativas: float = 1.0,
+        on_retentativa: CallbackRetentativa | None = None,
+    ) -> None:
+        self.model = model
+        self.timeout = float(_validar_numero(timeout, "timeout", minimo_exclusivo=0.0))
+        self.temperature = float(_validar_numero(temperature, "temperature", minimo_inclusivo=0.0))
+        self.max_tentativas = int(
+            _validar_numero(
+                max_tentativas,
+                "max_tentativas",
+                apenas_int=True,
+                minimo_inclusivo=1,
+            )
+        )
+        self.espera_entre_tentativas = float(
+            _validar_numero(
+                espera_entre_tentativas,
+                "espera_entre_tentativas",
+                minimo_inclusivo=0.0,
+            )
+        )
+        self._on_retentativa = on_retentativa
+
+        http_client = DefaultHttpxClient(verify=verify_ssl, timeout=self.timeout)
+        self._sdk_client = OpenAI(
+            base_url=base_url,
+            api_key=api_key,
+            timeout=self.timeout,
+            max_retries=0,
+            http_client=http_client,
+        )
+
+    def completar(self, system_prompt: str, user_prompt: str) -> str:
+        """Envia prompts à LLM e retorna a resposta bruta, notificando eventuais retentativas."""
+        for tentativa in range(1, self.max_tentativas + 1):
+            try:
+                return self._executar_chamada(system_prompt, user_prompt)
+            except _ErroTransitorioLLM as erro:
+                if tentativa == self.max_tentativas:
+                    raise LLMError(str(erro)) from erro.__cause__
+                if self._on_retentativa is not None:
+                    self._on_retentativa(tentativa, self.max_tentativas, str(erro))
+                if self.espera_entre_tentativas > 0:
+                    time.sleep(self.espera_entre_tentativas)
+
+        # Garante ao verificador de tipos que o método nunca retorna None (max_tentativas >= 1).
+        raise AssertionError("Fluxo inalcançável (max_tentativas >= 1)")
+
+    def _executar_chamada(self, system_prompt: str, user_prompt: str) -> str:
+        try:
+            resposta = self._sdk_client.chat.completions.create(
+                model=self.model,
+                temperature=self.temperature,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+            )
+        except AuthenticationError as exc:
+            raise LLMError(
+                "Falha de autenticação (HTTP 401): verifique a chave de API configurada."
+            ) from exc
+        except APITimeoutError as exc:
+            raise _ErroTransitorioLLM(
+                f"Tempo limite excedido ({self.timeout}s) ao aguardar resposta da LLM."
+            ) from exc
+        except APIConnectionError as exc:
+            if _contem_erro_ssl(exc):
+                raise LLMError(
+                    "Falha de verificação do certificado SSL ao conectar ao serviço de LLM."
+                ) from exc
+            raise _ErroTransitorioLLM(
+                "Não foi possível conectar ao serviço de LLM. Verifique o endereço configurado."
+            ) from exc
+        except APIStatusError as exc:
+            if exc.status_code >= 500 or exc.status_code == 429:
+                raise _ErroTransitorioLLM(
+                    f"Erro temporário no servidor da LLM (HTTP {exc.status_code})."
+                ) from exc
+            raise LLMError(
+                f"A requisição foi rejeitada pelo serviço de LLM (HTTP {exc.status_code}): {exc.message}"
+            ) from exc
+
+        if not resposta.choices:
+            raise LLMError("A LLM retornou uma resposta vazia (sem opções geradas).")
+
+        conteudo = resposta.choices[0].message.content
+        if conteudo is None or conteudo.strip() == "":
+            raise LLMError("A LLM retornou uma resposta vazia.")
+
+        return conteudo
