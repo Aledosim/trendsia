@@ -4,11 +4,28 @@ from pathlib import Path
 
 from gerador_templates.nucleo.contratos import (
     CallbackProgresso,
+    DadosPlanilha,
+    EtapaGeracao,
     ExtratorMapeamento,
     RepositorioDocumentos,
     ResultadoGeracao,
     ValidadorMapeamento,
 )
+from gerador_templates.nucleo.erros import ValidacaoMapeamentoError
+
+
+def _validar_max_tentativas(valor: object) -> int:
+    if isinstance(valor, bool) or not isinstance(valor, int):
+        raise TypeError("max_tentativas deve ser um número inteiro.")
+    if valor < 1:
+        raise ValueError("max_tentativas deve ser maior ou igual a 1.")
+    return valor
+
+
+def _validar_on_progresso(callback: CallbackProgresso | None) -> CallbackProgresso | None:
+    if callback is not None and not callable(callback):
+        raise TypeError("on_progresso deve ser chamável ou None.")
+    return callback
 
 
 class GeradorTemplates:
@@ -23,7 +40,11 @@ class GeradorTemplates:
         max_tentativas: int = 3,
         on_progresso: CallbackProgresso | None = None,
     ) -> None:
-        pass
+        self._documentos = documentos
+        self._extrator = extrator
+        self._validador = validador
+        self.max_tentativas = _validar_max_tentativas(max_tentativas)
+        self.on_progresso = _validar_on_progresso(on_progresso)
 
     def gerar(
         self,
@@ -31,4 +52,73 @@ class GeradorTemplates:
         xlsx_entrada: Path,
         docx_saida: Path,
     ) -> ResultadoGeracao:
-        return None  # type: ignore[return-value]
+        """Executa o fluxo completo de geração de template e retorna o resumo."""
+        texto_base = self._documentos.ler_docx(docx_entrada)
+        self._notificar(
+            EtapaGeracao.LEITURA_DOCX,
+            f"Documento base lido: {docx_entrada.name}",
+        )
+
+        dados_planilha = self._documentos.ler_planilha(xlsx_entrada)
+        self._notificar(
+            EtapaGeracao.LEITURA_PLANILHA,
+            f"Planilha lida: {xlsx_entrada.name}",
+        )
+
+        self._notificar(
+            EtapaGeracao.EXTRACAO_MAPEAMENTO,
+            "Analisando documento e gerando mapeamento...",
+        )
+        mapeamento, tentativas_utilizadas = self._extrair_e_validar(texto_base, dados_planilha)
+
+        resumo = "; ".join(f"{trecho} -> {coluna}" for trecho, coluna in mapeamento.items())
+        self._notificar(
+            EtapaGeracao.VALIDACAO_MAPEAMENTO,
+            f"Campos mapeados: {resumo}",
+        )
+
+        self._documentos.salvar_template(docx_entrada, dict(mapeamento), docx_saida)
+        self._notificar(
+            EtapaGeracao.GRAVACAO_TEMPLATE,
+            f"Template salvo em: {docx_saida}",
+        )
+
+        return ResultadoGeracao(
+            mapeamento=mapeamento,
+            caminho_saida=docx_saida,
+            tentativas_utilizadas=tentativas_utilizadas,
+        )
+
+    def _extrair_e_validar(
+        self,
+        texto_base: str,
+        dados_planilha: DadosPlanilha,
+    ) -> tuple[dict[str, str], int]:
+        erro_anterior: str | None = None
+        for tentativa in range(1, self.max_tentativas + 1):
+            resposta_bruta = self._extrator.extrair(
+                texto_base,
+                dados_planilha,
+                erro_anterior=erro_anterior,
+            )
+            try:
+                mapeamento = self._validador.validar(
+                    resposta_bruta,
+                    texto_base,
+                    dados_planilha.colunas,
+                )
+                return mapeamento, tentativa
+            except ValidacaoMapeamentoError as exc:
+                if tentativa == self.max_tentativas:
+                    raise
+                erro_anterior = str(exc)
+                self._notificar(
+                    EtapaGeracao.RETENTATIVA_VALIDACAO,
+                    f"Tentativa {tentativa}/{self.max_tentativas} falhou ({erro_anterior}). Tentando corrigir...",
+                )
+
+        raise AssertionError("Fluxo inalcançável (max_tentativas >= 1)")
+
+    def _notificar(self, etapa: EtapaGeracao, mensagem: str) -> None:
+        if self.on_progresso is not None:
+            self.on_progresso(etapa, mensagem)
