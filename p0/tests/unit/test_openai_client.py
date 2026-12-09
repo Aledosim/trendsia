@@ -7,6 +7,12 @@ import pytest
 from gerador_templates.infra.openai_client import OpenAILLMClient
 from gerador_templates.nucleo.contratos import LLMClient
 
+_PARAMETROS_PADRAO: dict[str, Any] = {
+    "base_url": "http://localhost:11434/v1",
+    "api_key": "chave-teste",
+    "model": "qwen3.5:9b-q4_K_M",
+}
+
 
 class FakeLLMClient:
     """Implementação em memória que satisfaz o Protocol LLMClient."""
@@ -24,114 +30,77 @@ class TestContratoLLMClient:
 
 class TestConfiguracaoPadrao:
     def test_usa_padroes_seguros(self) -> None:
-        client = OpenAILLMClient(
-            base_url="http://localhost:11434/v1",
-            api_key="chave-teste",
-            model="qwen3.5:9b-q4_K_M",
-        )
+        client = OpenAILLMClient(**_PARAMETROS_PADRAO)
 
         assert isinstance(client, LLMClient)
+        assert client.timeout == 300.0
         assert client.temperature == 0.0
-        assert client.max_tentativas >= 1
+        assert client.max_tentativas == 3
+        assert client.espera_entre_tentativas == 1.0
         assert client._sdk_client.max_retries == 0
 
     def test_aceita_timeout_como_int(self) -> None:
-        client = OpenAILLMClient(
-            base_url="http://localhost:11434/v1",
-            api_key="chave-teste",
-            model="qwen3.5:9b-q4_K_M",
-            timeout=30,
-        )
+        client = OpenAILLMClient(**_PARAMETROS_PADRAO, timeout=30)
 
         assert client.timeout == 30.0
+        assert isinstance(client.timeout, float)
+
+    def test_aceita_valores_de_fronteira_validos(self) -> None:
+        client = OpenAILLMClient(
+            **_PARAMETROS_PADRAO,
+            max_tentativas=1,
+            espera_entre_tentativas=0,
+        )
+
+        assert client.max_tentativas == 1
+        assert client.espera_entre_tentativas == 0.0
+        assert isinstance(client.espera_entre_tentativas, float)
 
     @pytest.mark.parametrize("temperature", [0, 0.0, 0.7, 2])
     def test_aceita_temperature_valida(self, temperature: int | float) -> None:
-        client = OpenAILLMClient(
-            base_url="http://localhost:11434/v1",
-            api_key="chave-teste",
-            model="qwen3.5:9b-q4_K_M",
-            temperature=temperature,
-        )
+        client = OpenAILLMClient(**_PARAMETROS_PADRAO, temperature=temperature)
 
         assert client.temperature == float(temperature)
+        assert isinstance(client.temperature, float)
 
 
 class TestValidacaoParametros:
     @pytest.mark.parametrize("max_tentativas", [0, -1])
     def test_rejeita_max_tentativas_valor_invalido(self, max_tentativas: int) -> None:
         with pytest.raises(ValueError, match="max_tentativas"):
-            OpenAILLMClient(
-                base_url="http://localhost:11434/v1",
-                api_key="chave-teste",
-                model="qwen3.5:9b-q4_K_M",
-                max_tentativas=max_tentativas,
-            )
+            OpenAILLMClient(**_PARAMETROS_PADRAO, max_tentativas=max_tentativas)
 
     @pytest.mark.parametrize("max_tentativas", [1.5, "3", True, None])
     def test_rejeita_max_tentativas_tipo_invalido(self, max_tentativas: Any) -> None:
         with pytest.raises(TypeError, match="max_tentativas"):
-            OpenAILLMClient(
-                base_url="http://localhost:11434/v1",
-                api_key="chave-teste",
-                model="qwen3.5:9b-q4_K_M",
-                max_tentativas=max_tentativas,
-            )
+            OpenAILLMClient(**_PARAMETROS_PADRAO, max_tentativas=max_tentativas)
 
     @pytest.mark.parametrize("timeout", [0, -5.0])
     def test_rejeita_timeout_valor_invalido(self, timeout: float) -> None:
         with pytest.raises(ValueError, match="timeout"):
-            OpenAILLMClient(
-                base_url="http://localhost:11434/v1",
-                api_key="chave-teste",
-                model="qwen3.5:9b-q4_K_M",
-                timeout=timeout,
-            )
+            OpenAILLMClient(**_PARAMETROS_PADRAO, timeout=timeout)
 
     @pytest.mark.parametrize("timeout", ["10", True, None])
     def test_rejeita_timeout_tipo_invalido(self, timeout: Any) -> None:
         with pytest.raises(TypeError, match="timeout"):
-            OpenAILLMClient(
-                base_url="http://localhost:11434/v1",
-                api_key="chave-teste",
-                model="qwen3.5:9b-q4_K_M",
-                timeout=timeout,
-            )
+            OpenAILLMClient(**_PARAMETROS_PADRAO, timeout=timeout)
 
-    def test_rejeita_espera_entre_tentativas_negativa(self) -> None:
+    @pytest.mark.parametrize("espera", [-0.1, float("nan"), float("inf"), float("-inf")])
+    def test_rejeita_espera_entre_tentativas_valor_invalido(self, espera: float) -> None:
         with pytest.raises(ValueError, match="espera_entre_tentativas"):
-            OpenAILLMClient(
-                base_url="http://localhost:11434/v1",
-                api_key="chave-teste",
-                model="qwen3.5:9b-q4_K_M",
-                espera_entre_tentativas=-0.1,
-            )
+            OpenAILLMClient(**_PARAMETROS_PADRAO, espera_entre_tentativas=espera)
 
     @pytest.mark.parametrize("espera", ["1.0", False, None])
     def test_rejeita_espera_entre_tentativas_tipo_invalido(self, espera: Any) -> None:
         with pytest.raises(TypeError, match="espera_entre_tentativas"):
-            OpenAILLMClient(
-                base_url="http://localhost:11434/v1",
-                api_key="chave-teste",
-                model="qwen3.5:9b-q4_K_M",
-                espera_entre_tentativas=espera,
-            )
+            OpenAILLMClient(**_PARAMETROS_PADRAO, espera_entre_tentativas=espera)
 
-    def test_rejeita_temperature_negativa(self) -> None:
+    @pytest.mark.parametrize("temperature", [-0.1, float("nan"), float("inf"), float("-inf")])
+    def test_rejeita_temperature_valor_invalido(self, temperature: float) -> None:
         with pytest.raises(ValueError, match="temperature"):
-            OpenAILLMClient(
-                base_url="http://localhost:11434/v1",
-                api_key="chave-teste",
-                model="qwen3.5:9b-q4_K_M",
-                temperature=-0.1,
-            )
+            OpenAILLMClient(**_PARAMETROS_PADRAO, temperature=temperature)
 
     @pytest.mark.parametrize("temperature", ["0.0", True, None])
     def test_rejeita_temperature_tipo_invalido(self, temperature: Any) -> None:
         with pytest.raises(TypeError, match="temperature"):
-            OpenAILLMClient(
-                base_url="http://localhost:11434/v1",
-                api_key="chave-teste",
-                model="qwen3.5:9b-q4_K_M",
-                temperature=temperature,
-            )
+            OpenAILLMClient(**_PARAMETROS_PADRAO, temperature=temperature)

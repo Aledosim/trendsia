@@ -5,7 +5,6 @@ import socket
 import ssl
 import subprocess
 import threading
-import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -29,12 +28,38 @@ class RequisicaoRecebida:
 
 
 @dataclass
+class RespostaMock:
+    """Resposta HTTP configurada para o servidor mock local."""
+
+    status: int
+    corpo: bytes
+    content_type: str = "application/json"
+
+
+class _ServidorHTTPDaemon(ThreadingHTTPServer):
+    """ThreadingHTTPServer com threads daemon para não bloquear encerramento em testes."""
+
+    daemon_threads = True
+
+
+@dataclass
 class ServidorMockLLM:
     """Servidor HTTP/HTTPS local que simula uma API OpenAI-compatível."""
 
     base_url: str
-    requisicoes: list[RequisicaoRecebida] = field(default_factory=list)
-    _respostas: list[Callable[[], tuple[int, dict[str, Any]]]] = field(default_factory=list)
+    _encerrando: threading.Event = field(default_factory=threading.Event)
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+    _requisicoes: list[RequisicaoRecebida] = field(default_factory=list)
+    _respostas: list[Callable[[], RespostaMock]] = field(default_factory=list)
+
+    @property
+    def requisicoes(self) -> list[RequisicaoRecebida]:
+        with self._lock:
+            return list(self._requisicoes)
+
+    def registrar_requisicao(self, requisicao: RequisicaoRecebida) -> None:
+        with self._lock:
+            self._requisicoes.append(requisicao)
 
     def enfileirar_sucesso(self, content: str | None) -> None:
         payload = {
@@ -50,65 +75,89 @@ class ServidorMockLLM:
                 }
             ],
         }
-        self._respostas.append(lambda: (200, payload))
+        self.enfileirar_payload(200, payload)
 
     def enfileirar_payload(self, status: int, payload: dict[str, Any]) -> None:
-        self._respostas.append(lambda: (status, payload))
+        corpo = json.dumps(payload).encode("utf-8")
+        with self._lock:
+            self._respostas.append(lambda: RespostaMock(status=status, corpo=corpo))
 
     def enfileirar_erro(self, status: int, mensagem: str) -> None:
-        payload = {"error": {"message": mensagem, "type": "api_error"}}
-        self._respostas.append(lambda: (status, payload))
+        self.enfileirar_payload(status, {"error": {"message": mensagem, "type": "api_error"}})
 
-    def enfileirar_atraso(self, segundos: float, content: str = "ok") -> None:
-        def _responder_lento() -> tuple[int, dict[str, Any]]:
-            time.sleep(segundos)
-            return (
-                200,
-                {
-                    "id": "chatcmpl-slow",
-                    "object": "chat.completion",
-                    "created": 1700000000,
-                    "model": "qwen3.5:9b-q4_K_M",
-                    "choices": [
-                        {
-                            "index": 0,
-                            "message": {"role": "assistant", "content": content},
-                            "finish_reason": "stop",
-                        }
-                    ],
-                },
+    def enfileirar_resposta_bruta(
+        self,
+        status: int,
+        corpo: str,
+        *,
+        content_type: str = "text/html; charset=utf-8",
+    ) -> None:
+        corpo_bytes = corpo.encode("utf-8")
+        with self._lock:
+            self._respostas.append(
+                lambda: RespostaMock(status=status, corpo=corpo_bytes, content_type=content_type)
             )
 
-        self._respostas.append(_responder_lento)
+    def enfileirar_atraso(self, segundos: float, content: str = "ok") -> None:
+        payload = {
+            "id": "chatcmpl-slow",
+            "object": "chat.completion",
+            "created": 1700000000,
+            "model": "qwen3.5:9b-q4_K_M",
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": content},
+                    "finish_reason": "stop",
+                }
+            ],
+        }
+        corpo = json.dumps(payload).encode("utf-8")
 
-    def proxima_resposta(self) -> tuple[int, dict[str, Any]]:
-        if not self._respostas:
-            return (500, {"error": {"message": "Nenhuma resposta enfileirada no mock."}})
-        return self._respostas.pop(0)()
+        def _responder_lento() -> RespostaMock:
+            self._encerrando.wait(segundos)
+            return RespostaMock(status=200, corpo=corpo)
+
+        with self._lock:
+            self._respostas.append(_responder_lento)
+
+    def proxima_resposta(self) -> RespostaMock:
+        with self._lock:
+            if not self._respostas:
+                corpo = json.dumps(
+                    {"error": {"message": "Nenhuma resposta enfileirada no mock."}}
+                ).encode("utf-8")
+                return RespostaMock(status=500, corpo=corpo)
+            gerador = self._respostas.pop(0)
+        return gerador()
+
+    def sinalizar_encerramento(self) -> None:
+        self._encerrando.set()
 
 
-def _criar_servidor(ssl_context: ssl.SSLContext | None = None) -> tuple[ThreadingHTTPServer, ServidorMockLLM]:
+def _criar_servidor(
+    ssl_context: ssl.SSLContext | None = None,
+) -> tuple[_ServidorHTTPDaemon, ServidorMockLLM]:
     estado = ServidorMockLLM(base_url="")
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:  # noqa: N802
             tamanho = int(self.headers.get("Content-Length", "0"))
             raw_body = self.rfile.read(tamanho).decode("utf-8") if tamanho else "{}"
-            estado.requisicoes.append(
+            estado.registrar_requisicao(
                 RequisicaoRecebida(
                     path=self.path,
                     headers={k.lower(): v for k, v in self.headers.items()},
                     body=json.loads(raw_body),
                 )
             )
-            status, payload = estado.proxima_resposta()
-            resposta_bytes = json.dumps(payload).encode("utf-8")
+            resposta = estado.proxima_resposta()
             try:
-                self.send_response(status)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(resposta_bytes)))
+                self.send_response(resposta.status)
+                self.send_header("Content-Type", resposta.content_type)
+                self.send_header("Content-Length", str(len(resposta.corpo)))
                 self.end_headers()
-                self.wfile.write(resposta_bytes)
+                self.wfile.write(resposta.corpo)
             except (BrokenPipeError, ConnectionResetError):
                 # O cliente pode encerrar a conexão antes da resposta em testes de timeout.
                 pass
@@ -116,7 +165,7 @@ def _criar_servidor(ssl_context: ssl.SSLContext | None = None) -> tuple[Threadin
         def log_message(self, format: str, *args: object) -> None:
             return
 
-    servidor = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    servidor = _ServidorHTTPDaemon(("127.0.0.1", 0), Handler)
     if ssl_context is not None:
         servidor.socket = ssl_context.wrap_socket(servidor.socket, server_side=True)
         esquema = "https"
@@ -128,6 +177,15 @@ def _criar_servidor(ssl_context: ssl.SSLContext | None = None) -> tuple[Threadin
     return servidor, estado
 
 
+_PARAMETROS_PADRAO: dict[str, Any] = {
+    "api_key": "sk-teste",
+    "model": "qwen3.5:9b-q4_K_M",
+    "timeout": 5.0,
+    "max_tentativas": 1,
+    "espera_entre_tentativas": 0.0,
+}
+
+
 @pytest.fixture
 def servidor_http() -> Iterator[ServidorMockLLM]:
     servidor, estado = _criar_servidor()
@@ -136,15 +194,17 @@ def servidor_http() -> Iterator[ServidorMockLLM]:
     try:
         yield estado
     finally:
+        estado.sinalizar_encerramento()
         servidor.shutdown()
         servidor.server_close()
         thread.join(timeout=2)
 
 
-@pytest.fixture
-def servidor_https_autoassinado(tmp_path: Path) -> Iterator[ServidorMockLLM]:
-    cert_path = tmp_path / "cert.pem"
-    key_path = tmp_path / "key.pem"
+@pytest.fixture(scope="module")
+def certificado_tls_local(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
+    pasta_tls = tmp_path_factory.mktemp("tls")
+    cert_path = pasta_tls / "cert.pem"
+    key_path = pasta_tls / "key.pem"
     subprocess.run(
         [
             "openssl",
@@ -167,7 +227,14 @@ def servidor_https_autoassinado(tmp_path: Path) -> Iterator[ServidorMockLLM]:
         check=True,
         capture_output=True,
     )
+    return cert_path, key_path
 
+
+@pytest.fixture
+def servidor_https_autoassinado(
+    certificado_tls_local: tuple[Path, Path],
+) -> Iterator[ServidorMockLLM]:
+    cert_path, key_path = certificado_tls_local
     ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ssl_context.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
 
@@ -177,6 +244,7 @@ def servidor_https_autoassinado(tmp_path: Path) -> Iterator[ServidorMockLLM]:
     try:
         yield estado
     finally:
+        estado.sinalizar_encerramento()
         servidor.shutdown()
         servidor.server_close()
         thread.join(timeout=2)
@@ -191,12 +259,9 @@ class TestRequisicaoEResposta:
         servidor_http.enfileirar_sucesso(resposta_bruta)
 
         client = OpenAILLMClient(
+            **(_PARAMETROS_PADRAO | {"api_key": "sk-segredo-teste"}),
             base_url=servidor_http.base_url,
-            api_key="sk-segredo-teste",
-            model="qwen3.5:9b-q4_K_M",
-            timeout=5.0,
-            max_tentativas=1,
-            espera_entre_tentativas=0.0,
+            temperature=0.7,
         )
 
         resultado = client.completar("Você é um assistente.", "Mapeie o documento.")
@@ -208,7 +273,7 @@ class TestRequisicaoEResposta:
         assert req.path == "/v1/chat/completions"
         assert req.headers["authorization"] == "Bearer sk-segredo-teste"
         assert req.body["model"] == "qwen3.5:9b-q4_K_M"
-        assert req.body["temperature"] == 0.0
+        assert req.body["temperature"] == 0.7
         assert req.body["messages"] == [
             {"role": "system", "content": "Você é um assistente."},
             {"role": "user", "content": "Mapeie o documento."},
@@ -261,14 +326,9 @@ class TestRequisicaoEResposta:
     ) -> None:
         servidor_http.enfileirar_payload(200, payload)
         on_retentativa = mocker.Mock()
-
         client = OpenAILLMClient(
+            **(_PARAMETROS_PADRAO | {"max_tentativas": 3}),
             base_url=servidor_http.base_url,
-            api_key="sk-teste",
-            model="qwen3.5:9b-q4_K_M",
-            timeout=5.0,
-            max_tentativas=3,
-            espera_entre_tentativas=0.0,
             on_retentativa=on_retentativa,
         )
 
@@ -292,14 +352,9 @@ class TestRetentativasExplicitas:
             servidor_http.enfileirar_erro(codigo, f"Erro temporário {codigo}")
         servidor_http.enfileirar_sucesso('{"João Silva": "Nome_Aluno"}')
         on_retentativa = mocker.Mock()
-
         client = OpenAILLMClient(
+            **(_PARAMETROS_PADRAO | {"max_tentativas": 3}),
             base_url=servidor_http.base_url,
-            api_key="sk-teste",
-            model="qwen3.5:9b-q4_K_M",
-            timeout=5.0,
-            max_tentativas=3,
-            espera_entre_tentativas=0.0,
             on_retentativa=on_retentativa,
         )
 
@@ -314,6 +369,27 @@ class TestRetentativasExplicitas:
         assert str(codigos_erro[0]) in on_retentativa.call_args_list[0].args[2]
         assert str(codigos_erro[1]) in on_retentativa.call_args_list[1].args[2]
 
+    def test_retenta_erro_html_de_proxy_e_recupera(
+        self,
+        servidor_http: ServidorMockLLM,
+        mocker: MockerFixture,
+    ) -> None:
+        servidor_http.enfileirar_resposta_bruta(502, "<html><body>502 Bad Gateway</body></html>")
+        servidor_http.enfileirar_sucesso("ok-pos-proxy")
+        on_retentativa = mocker.Mock()
+        client = OpenAILLMClient(
+            **(_PARAMETROS_PADRAO | {"max_tentativas": 2}),
+            base_url=servidor_http.base_url,
+            on_retentativa=on_retentativa,
+        )
+
+        resultado = client.completar("sys", "usr")
+
+        assert resultado == "ok-pos-proxy"
+        assert len(servidor_http.requisicoes) == 2
+        on_retentativa.assert_called_once_with(1, 2, mocker.ANY)
+        assert "502" in on_retentativa.call_args.args[2]
+
     @pytest.mark.parametrize("status_code", [429, 500, 502, 503, 504])
     def test_esgota_retentativas_em_erro_http_transitorio_e_lanca_llm_error(
         self,
@@ -324,14 +400,9 @@ class TestRetentativasExplicitas:
         servidor_http.enfileirar_erro(status_code, "Temporarily unavailable")
         servidor_http.enfileirar_erro(status_code, "Temporarily unavailable")
         on_retentativa = mocker.Mock()
-
         client = OpenAILLMClient(
+            **(_PARAMETROS_PADRAO | {"max_tentativas": 2}),
             base_url=servidor_http.base_url,
-            api_key="sk-teste",
-            model="qwen3.5:9b-q4_K_M",
-            timeout=5.0,
-            max_tentativas=2,
-            espera_entre_tentativas=0.0,
             on_retentativa=on_retentativa,
         )
 
@@ -347,17 +418,12 @@ class TestRetentativasExplicitas:
         servidor_http: ServidorMockLLM,
         mocker: MockerFixture,
     ) -> None:
-        servidor_http.enfileirar_atraso(0.4, content="tarde demais")
+        servidor_http.enfileirar_atraso(1.0, content="tarde demais")
         servidor_http.enfileirar_sucesso("resposta rapida")
         on_retentativa = mocker.Mock()
-
         client = OpenAILLMClient(
+            **(_PARAMETROS_PADRAO | {"timeout": 0.15, "max_tentativas": 2}),
             base_url=servidor_http.base_url,
-            api_key="sk-teste",
-            model="qwen3.5:9b-q4_K_M",
-            timeout=0.15,
-            max_tentativas=2,
-            espera_entre_tentativas=0.0,
             on_retentativa=on_retentativa,
         )
 
@@ -374,17 +440,12 @@ class TestRetentativasExplicitas:
         servidor_http: ServidorMockLLM,
         mocker: MockerFixture,
     ) -> None:
-        servidor_http.enfileirar_atraso(0.4)
-        servidor_http.enfileirar_atraso(0.4)
+        servidor_http.enfileirar_atraso(1.0)
+        servidor_http.enfileirar_atraso(1.0)
         on_retentativa = mocker.Mock()
-
         client = OpenAILLMClient(
+            **(_PARAMETROS_PADRAO | {"timeout": 0.15, "max_tentativas": 2}),
             base_url=servidor_http.base_url,
-            api_key="sk-teste",
-            model="qwen3.5:9b-q4_K_M",
-            timeout=0.1,
-            max_tentativas=2,
-            espera_entre_tentativas=0.0,
             on_retentativa=on_retentativa,
         )
 
@@ -406,12 +467,8 @@ class TestRetentativasExplicitas:
 
         on_retentativa = mocker.Mock()
         client = OpenAILLMClient(
+            **(_PARAMETROS_PADRAO | {"timeout": 1.0, "max_tentativas": 2}),
             base_url=f"http://127.0.0.1:{porta_livre}/v1",
-            api_key="sk-teste",
-            model="qwen3.5:9b-q4_K_M",
-            timeout=1.0,
-            max_tentativas=2,
-            espera_entre_tentativas=0.0,
             on_retentativa=on_retentativa,
         )
 
@@ -427,18 +484,13 @@ class TestRetentativasExplicitas:
         servidor_http: ServidorMockLLM,
         mocker: MockerFixture,
     ) -> None:
-        mock_sleep = mocker.patch("time.sleep")
+        mock_sleep = mocker.patch("gerador_templates.infra.openai_client.time.sleep")
         servidor_http.enfileirar_erro(503, "Indisponível 1")
         servidor_http.enfileirar_erro(503, "Indisponível 2")
         servidor_http.enfileirar_sucesso("sucesso")
-
         client = OpenAILLMClient(
+            **(_PARAMETROS_PADRAO | {"max_tentativas": 3, "espera_entre_tentativas": 1.5}),
             base_url=servidor_http.base_url,
-            api_key="sk-teste",
-            model="qwen3.5:9b-q4_K_M",
-            timeout=5.0,
-            max_tentativas=3,
-            espera_entre_tentativas=1.5,
         )
 
         assert client.completar("sys", "usr") == "sucesso"
@@ -449,17 +501,12 @@ class TestRetentativasExplicitas:
         servidor_http: ServidorMockLLM,
         mocker: MockerFixture,
     ) -> None:
-        mock_sleep = mocker.patch("time.sleep")
+        mock_sleep = mocker.patch("gerador_templates.infra.openai_client.time.sleep")
         servidor_http.enfileirar_erro(503, "Indisponível 1")
         servidor_http.enfileirar_erro(503, "Indisponível 2")
-
         client = OpenAILLMClient(
+            **(_PARAMETROS_PADRAO | {"max_tentativas": 2, "espera_entre_tentativas": 2.0}),
             base_url=servidor_http.base_url,
-            api_key="sk-teste",
-            model="qwen3.5:9b-q4_K_M",
-            timeout=5.0,
-            max_tentativas=2,
-            espera_entre_tentativas=2.0,
         )
 
         with pytest.raises(LLMError):
@@ -472,17 +519,12 @@ class TestRetentativasExplicitas:
         servidor_http: ServidorMockLLM,
         mocker: MockerFixture,
     ) -> None:
-        mock_sleep = mocker.patch("time.sleep")
+        mock_sleep = mocker.patch("gerador_templates.infra.openai_client.time.sleep")
         servidor_http.enfileirar_erro(503, "Indisponível 1")
         servidor_http.enfileirar_erro(503, "Indisponível 2")
-
         client = OpenAILLMClient(
+            **(_PARAMETROS_PADRAO | {"max_tentativas": 2, "espera_entre_tentativas": 0.0}),
             base_url=servidor_http.base_url,
-            api_key="sk-teste",
-            model="qwen3.5:9b-q4_K_M",
-            timeout=5.0,
-            max_tentativas=2,
-            espera_entre_tentativas=0.0,
         )
 
         with pytest.raises(LLMError):
@@ -499,14 +541,9 @@ class TestErrosDefinitivos:
     ) -> None:
         servidor_http.enfileirar_erro(401, "Invalid API key")
         on_retentativa = mocker.Mock()
-
         client = OpenAILLMClient(
+            **(_PARAMETROS_PADRAO | {"api_key": "chave-invalida", "max_tentativas": 3}),
             base_url=servidor_http.base_url,
-            api_key="chave-invalida",
-            model="qwen3.5:9b-q4_K_M",
-            timeout=5.0,
-            max_tentativas=3,
-            espera_entre_tentativas=0.0,
             on_retentativa=on_retentativa,
         )
 
@@ -525,22 +562,19 @@ class TestErrosDefinitivos:
     ) -> None:
         servidor_http.enfileirar_erro(404, "Model not found")
         on_retentativa = mocker.Mock()
-
         client = OpenAILLMClient(
+            **(_PARAMETROS_PADRAO | {"model": "modelo-inexistente", "max_tentativas": 3}),
             base_url=servidor_http.base_url,
-            api_key="sk-teste",
-            model="modelo-inexistente",
-            timeout=5.0,
-            max_tentativas=3,
-            espera_entre_tentativas=0.0,
             on_retentativa=on_retentativa,
         )
 
-        with pytest.raises(LLMError):
+        with pytest.raises(LLMError) as exc_info:
             client.completar("sys", "usr")
 
         assert len(servidor_http.requisicoes) == 1
         on_retentativa.assert_not_called()
+        assert "404" in str(exc_info.value)
+        assert "Model not found" in str(exc_info.value)
 
 
 class TestSSL:
@@ -549,15 +583,10 @@ class TestSSL:
         servidor_https_autoassinado: ServidorMockLLM,
     ) -> None:
         servidor_https_autoassinado.enfileirar_sucesso("pong")
-
         client = OpenAILLMClient(
+            **(_PARAMETROS_PADRAO | {"api_key": "anything"}),
             base_url=servidor_https_autoassinado.base_url,
-            api_key="anything",
-            model="qwen3.5:9b-q4_K_M",
-            timeout=5.0,
             verify_ssl=False,
-            max_tentativas=1,
-            espera_entre_tentativas=0.0,
         )
 
         assert client.completar("sys", "ping") == "pong"
@@ -569,20 +598,16 @@ class TestSSL:
     ) -> None:
         servidor_https_autoassinado.enfileirar_sucesso("pong")
         on_retentativa = mocker.Mock()
-
         client = OpenAILLMClient(
+            **(_PARAMETROS_PADRAO | {"api_key": "anything", "max_tentativas": 3}),
             base_url=servidor_https_autoassinado.base_url,
-            api_key="anything",
-            model="qwen3.5:9b-q4_K_M",
-            timeout=5.0,
             verify_ssl=True,
-            max_tentativas=3,
-            espera_entre_tentativas=0.0,
             on_retentativa=on_retentativa,
         )
 
         with pytest.raises(LLMError) as exc_info:
             client.completar("sys", "ping")
 
+        assert len(servidor_https_autoassinado.requisicoes) == 0
         on_retentativa.assert_not_called()
         assert "ssl" in str(exc_info.value).lower() or "certificado" in str(exc_info.value).lower()
