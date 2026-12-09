@@ -30,7 +30,7 @@ técnico para escrever códigos e regras condicionais em Jinja.
 
 ## Justificativa para Utilizar um LLM
 
-Poderia-se pensar em utilizar o LLM para escrever e gerar todos os documentos finais de uma vez.
+Pode-se pensar em utilizar o LLM para escrever e gerar todos os documentos finais de uma vez.
 Contudo, essa abordagem apresenta falhas críticas:
 
 1. **Risco de Alucinação:** O modelo baseia-se em escolhas estatísticas, o que exigiria revisão humana
@@ -83,7 +83,7 @@ aplicação local se comunique com ela usando uma API compatível com o padrão 
 
 #### Build, testes automatizados e empacotamento
 
-Execute o script único abaixo (requer `docker`, `openssl` e `curl`):
+Execute o script único abaixo (requer `docker`, `openssl`, `awk`, `du` e `pytest` no `.venv` ou no `PATH`):
 
 ```bash
 ./llm-proxy/build.sh
@@ -116,7 +116,50 @@ institucional, além dos comandos `curl` de verificação.
 - `GET /health` — retorna `{"status":"ok"}` (`200 OK`) sem exigir autenticação, útil para validar a porta pública dinâmica atribuída ao container.
 - `/v1/*` — exige `Authorization: Bearer <PROXY_API_KEY>` e encaminha as chamadas para `${UPSTREAM_URL}/v1/*`.
 
-*(A configuração do arquivo `.env` da aplicação, o uso de LLM local para desenvolvimento e a execução dos testes da CLI serão detalhados nas próximas etapas.)*
+### Configuração da Aplicação (`.env`)
+
+A aplicação lê as credenciais e parâmetros de acesso à LLM a partir de um arquivo `.env` na raiz do
+projeto (codificado em UTF-8) ou diretamente de variáveis de ambiente do sistema — **variáveis definidas
+no ambiente sempre têm precedência sobre o arquivo `.env`**.
+
+Para começar, copie o arquivo de exemplo:
+
+```bash
+cp .env.example .env
+```
+
+#### Variáveis suportadas (`infra/config.py`)
+
+| Variável | Padrão | Obrigatória | Descrição |
+| :--- | :--- | :---: | :--- |
+| `LLM_API_KEY` | — | **Sim** | Chave de autenticação enviada ao provedor (`PROXY_API_KEY` no caso do `llm-proxy`, ou qualquer valor não vazio para Ollama local) |
+| `LLM_PROXY_PORT` | — | Condicional | Porta pública (`1`..`65535`) atribuída ao container `llm-proxy`. Quando `LLM_BASE_URL` não é definida na mesma fonte, compõe automaticamente `http://devel-llm.eastus.cloudapp.azure.com:<LLM_PROXY_PORT>/v1` |
+| `LLM_BASE_URL` | *(composta via `LLM_PROXY_PORT`)* | Condicional | URL base (`http://` ou `https://`) da API compatível com OpenAI. Tem precedência sobre `LLM_PROXY_PORT` dentro da mesma fonte (`.env` ou ambiente; variáveis de ambiente sempre sobrescrevem o `.env`) e não pode ficar vazia se declarada |
+| `LLM_MODEL` | `qwen3.5:9b-q4_K_M` | Não | Identificador do modelo utilizado nas chamadas de chat/completions |
+| `LLM_TIMEOUT` | `300` | Não | Tempo limite por requisição em segundos (número positivo) |
+| `LLM_VERIFY_SSL` | `true` | Não | Verifica certificados TLS/HTTPS (`true`/`1`/`yes`/`sim`/`s`/`y` ou `false`/`0`/`no`/`nao`/`não`/`n`) |
+
+#### Exemplo 1 — Uso com a LLM Institucional (`llm-proxy`)
+
+Com os valores padrão voltados ao ambiente institucional, basta informar a chave gerada pelo
+`./llm-proxy/build.sh` e a porta pública do container:
+
+```dotenv
+LLM_API_KEY=sk-proxy-sua-chave-gerada
+LLM_PROXY_PORT=31245
+```
+
+#### Exemplo 2 — Uso com LLM local (Ollama) ou outro provedor OpenAI-compatível
+
+Defina `LLM_BASE_URL` explicitamente (e ajuste `LLM_MODEL` caso utilize outro modelo):
+
+```dotenv
+LLM_BASE_URL=http://localhost:11434/v1
+LLM_API_KEY=ollama
+LLM_MODEL=qwen3.5:9b-q4_K_M
+```
+
+*(O arquivo `.env` também suporta interpolação `${VAR}` do `python-dotenv` e nunca modifica o `os.environ` global do processo.)*
 
 ## Execução
 
@@ -128,7 +171,17 @@ institucional, além dos comandos `curl` de verificação.
 
 ## Execução dos Testes
 
-*(Em desenvolvimento)*
+Com o ambiente virtual ativado e as dependências de desenvolvimento instaladas (`pip install -r requirements-dev.txt`):
+
+```bash
+# Suíte padrão offline (unitários e integração sem rede/LLM real)
+pytest
+
+# Smoke test de integração contra a LLM real configurada no .env
+pytest -m llm -v
+```
+
+*(Os testes de prompt e o teste ponta a ponta `pytest -m e2e` da CLI serão habilitados à medida que os demais módulos forem concluídos.)*
 
 ## Limitações Conhecidas (Técnicas)
 
