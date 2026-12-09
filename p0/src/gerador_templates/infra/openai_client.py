@@ -1,5 +1,6 @@
 """Adaptador de infraestrutura para provedores de LLM compatíveis com a API OpenAI."""
 
+import math
 import ssl
 import time
 from collections.abc import Callable
@@ -52,6 +53,8 @@ def _validar_numero(
         if isinstance(valor, bool) or not isinstance(valor, int | float):
             raise TypeError(f"{nome} deve ser um número (int ou float).")
         numero = float(valor)
+        if not math.isfinite(numero):
+            raise ValueError(f"{nome} deve ser um número finito.")
 
     if minimo_exclusivo is not None and numero <= minimo_exclusivo:
         raise ValueError(f"{nome} deve ser maior que {minimo_exclusivo}.")
