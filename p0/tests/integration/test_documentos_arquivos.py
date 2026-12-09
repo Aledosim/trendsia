@@ -1,0 +1,654 @@
+"""Testes de integração offline do adaptador de documentos (.docx/.xlsx) e templates Jinja."""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import openpyxl
+import pytest
+from docx import Document
+from docx.shared import Pt
+from docxtpl import DocxTemplate
+
+from gerador_templates.infra.documentos import RepositorioDocumentosLocal
+from gerador_templates.nucleo.contratos import DadosPlanilha
+from gerador_templates.nucleo.erros import DocumentoError
+
+TESTS_DIR = Path(__file__).resolve().parents[1]
+
+
+@dataclass(frozen=True)
+class CenarioFixture:
+    """Conjunto de arquivos de fixture e mapeamento esperado.
+
+    Atualmente aponta para os arquivos já existentes do teste E2E; se outros
+    conjuntos de fixture forem adicionados no futuro, a fixture `cenario_fixture`
+    pode ser atualizada ou parametrizada com novos cenários.
+    """
+
+    docx_entrada: Path
+    xlsx_entrada: Path
+    docx_esperado: Path
+    mapeamento: dict[str, str]
+
+
+@pytest.fixture
+def fixtures_dir() -> Path:
+    return TESTS_DIR / "fixtures"
+
+
+@pytest.fixture
+def cenario_fixture(fixtures_dir: Path) -> CenarioFixture:
+    """Cenário baseado nos arquivos já existentes do teste E2E."""
+    return CenarioFixture(
+        docx_entrada=fixtures_dir / "bilhete_base.docx",
+        xlsx_entrada=fixtures_dir / "dados_alunos.xlsx",
+        docx_esperado=fixtures_dir / "docx_esperado.docx",
+        mapeamento={
+            "Maria Silva": "Nome_Responsavel",
+            "João Silva": "Nome_Aluno",
+            "5": "Faltas",
+            "Matemática": "Disciplina",
+        },
+    )
+
+
+def _criar_docx(caminho: Path, paragrafos: list[str]) -> Path:
+    doc = Document()
+    for texto in paragrafos:
+        doc.add_paragraph(texto)
+    doc.save(str(caminho))
+    return caminho
+
+
+def _criar_xlsx(
+    caminho: Path,
+    linhas: list[list[object]],
+    *,
+    nome_aba: str = "Dados",
+) -> Path:
+    workbook = openpyxl.Workbook()
+    planilha = workbook.active
+    assert planilha is not None
+    planilha.title = nome_aba
+    for linha in linhas:
+        planilha.append(linha)
+    workbook.save(str(caminho))
+    workbook.close()
+    return caminho
+
+
+def _ler_paragrafos_docx(caminho: Path) -> list[str]:
+    doc = Document(str(caminho))
+    return [p.text for p in doc.paragraphs]
+
+
+def _renderizar_docxtpl(
+    caminho_template: Path,
+    contexto: dict[str, object],
+    caminho_destino: Path,
+) -> Document:
+    template = DocxTemplate(str(caminho_template))
+    template.render(contexto)
+    template.save(str(caminho_destino))
+    return Document(str(caminho_destino))
+
+
+class TestLeituraDocx:
+    def test_le_paragrafo_unico_preservando_acentos_e_caracteres_especiais(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        texto = "Cobrança de R$ 480,00 (10% de desconto) até 15/09/2026 — João & Maria."
+        caminho = _criar_docx(tmp_path / "unico.docx", [texto])
+        repo = RepositorioDocumentosLocal()
+
+        assert repo.ler_docx(caminho) == texto
+
+    def test_le_multiplos_paragrafos_preservando_ordem(self, tmp_path: Path) -> None:
+        paragrafos = [
+            "Prezada Maria Silva,",
+            "Informamos que o aluno João Silva possui 5 faltas.",
+            "Atenciosamente, Secretaria.",
+        ]
+        caminho = _criar_docx(tmp_path / "multiplos.docx", paragrafos)
+        repo = RepositorioDocumentosLocal()
+
+        assert repo.ler_docx(caminho) == "\n".join(paragrafos)
+
+    def test_le_paragrafo_com_multiplos_runs_e_formatacao_mista(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        caminho = tmp_path / "runs.docx"
+        doc = Document()
+        paragrafo = doc.add_paragraph()
+        paragrafo.add_run("Prezada ")
+        run2 = paragrafo.add_run("Maria ")
+        run2.bold = True
+        run3 = paragrafo.add_run("Sil")
+        run3.italic = True
+        paragrafo.add_run("va, sua nota é 9,5.")
+        doc.save(str(caminho))
+
+        repo = RepositorioDocumentosLocal()
+        assert repo.ler_docx(caminho) == "Prezada Maria Silva, sua nota é 9,5."
+
+    def test_le_texto_em_paragrafos_e_tabelas(self, tmp_path: Path) -> None:
+        caminho = tmp_path / "com_tabela.docx"
+        doc = Document()
+        doc.add_paragraph("Resumo do Contrato")
+        tabela = doc.add_table(rows=2, cols=2)
+        tabela.cell(0, 0).text = "Cliente"
+        tabela.cell(0, 1).text = "Valor"
+        tabela.cell(1, 0).text = "Empresa Alpha"
+        tabela.cell(1, 1).text = "R$ 1.200,00"
+        doc.save(str(caminho))
+
+        repo = RepositorioDocumentosLocal()
+        texto = repo.ler_docx(caminho)
+
+        assert "Resumo do Contrato" in texto
+        assert "Cliente" in texto
+        assert "Empresa Alpha" in texto
+        assert "R$ 1.200,00" in texto
+
+    def test_le_tabela_sem_duplicar_celulas_mescladas(self, tmp_path: Path) -> None:
+        caminho = tmp_path / "tabela_mesclada.docx"
+        doc = Document()
+        tabela = doc.add_table(rows=2, cols=2)
+        celula_mesclada = tabela.cell(0, 0).merge(tabela.cell(0, 1))
+        celula_mesclada.text = "Cabeçalho Único Mesclado"
+        tabela.cell(1, 0).text = "Empresa Alpha"
+        tabela.cell(1, 1).text = "R$ 1.200,00"
+        doc.save(str(caminho))
+
+        repo = RepositorioDocumentosLocal()
+        texto = repo.ler_docx(caminho)
+
+        assert texto.count("Cabeçalho Único Mesclado") == 1
+        assert "Empresa Alpha" in texto
+        assert "R$ 1.200,00" in texto
+
+    def test_le_fixture_real_docx_entrada(self, cenario_fixture: CenarioFixture) -> None:
+        repo = RepositorioDocumentosLocal()
+        texto = repo.ler_docx(cenario_fixture.docx_entrada)
+
+        assert texto == "\n".join(_ler_paragrafos_docx(cenario_fixture.docx_entrada))
+
+    def test_rejeita_docx_inexistente(self, tmp_path: Path) -> None:
+        caminho = tmp_path / "inexistente.docx"
+        repo = RepositorioDocumentosLocal()
+
+        with pytest.raises(DocumentoError, match="inexistente.docx"):
+            repo.ler_docx(caminho)
+
+    def test_rejeita_caminho_que_aponta_para_diretorio(self, tmp_path: Path) -> None:
+        repo = RepositorioDocumentosLocal()
+
+        with pytest.raises(DocumentoError):
+            repo.ler_docx(tmp_path)
+
+    def test_rejeita_arquivo_docx_corrompido(self, tmp_path: Path) -> None:
+        caminho = tmp_path / "corrompido.docx"
+        caminho.write_text("isso nao e um arquivo docx valido", encoding="utf-8")
+        repo = RepositorioDocumentosLocal()
+
+        with pytest.raises(DocumentoError):
+            repo.ler_docx(caminho)
+
+    def test_rejeita_documento_vazio_ou_apenas_espacos(self, tmp_path: Path) -> None:
+        caminho = _criar_docx(tmp_path / "vazio.docx", ["", "   \t  "])
+        repo = RepositorioDocumentosLocal()
+
+        with pytest.raises(DocumentoError):
+            repo.ler_docx(caminho)
+
+
+class TestLeituraPlanilha:
+    def test_le_fixture_real_xlsx_entrada(self, cenario_fixture: CenarioFixture) -> None:
+        repo = RepositorioDocumentosLocal()
+        dados = repo.ler_planilha(cenario_fixture.xlsx_entrada)
+
+        workbook = openpyxl.load_workbook(cenario_fixture.xlsx_entrada, data_only=True)
+        try:
+            linhas = list(workbook.active.iter_rows(values_only=True))  # type: ignore[union-attr]
+        finally:
+            workbook.close()
+        colunas_esperadas = tuple(str(col).strip() for col in linhas[0])
+        primeira_amostra_esperada = dict(zip(colunas_esperadas, linhas[1], strict=True))
+
+        assert isinstance(dados, DadosPlanilha)
+        assert dados.colunas == colunas_esperadas
+        assert len(dados.amostras) >= 1
+        assert dados.amostras[0] == primeira_amostra_esperada
+
+    def test_le_tipos_variados_e_celulas_vazias_do_xlsx(self, tmp_path: Path) -> None:
+        caminho = _criar_xlsx(
+            tmp_path / "tipos.xlsx",
+            [
+                ["Aluno", "Faltas", "Media", "Observacao"],
+                ["João", 5, 8.75, None],
+            ],
+        )
+        repo = RepositorioDocumentosLocal()
+        dados = repo.ler_planilha(caminho)
+
+        assert dados.colunas == ("Aluno", "Faltas", "Media", "Observacao")
+        assert dados.amostras == (
+            {
+                "Aluno": "João",
+                "Faltas": 5,
+                "Media": 8.75,
+                "Observacao": None,
+            },
+        )
+
+    def test_ignora_linhas_totalmente_vazias_entre_e_apos_os_dados(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        caminho = _criar_xlsx(
+            tmp_path / "linhas_vazias.xlsx",
+            [
+                ["Aluno", "Faltas"],
+                [None, None],
+                ["Ana", 2],
+                [None, None],
+                ["Bruno", 4],
+                [None, None],
+            ],
+        )
+        repo = RepositorioDocumentosLocal()
+        dados = repo.ler_planilha(caminho)
+
+        assert dados.amostras == (
+            {"Aluno": "Ana", "Faltas": 2},
+            {"Aluno": "Bruno", "Faltas": 4},
+        )
+
+    def test_respeita_limite_max_amostras(self, tmp_path: Path) -> None:
+        linhas: list[list[object]] = [["Aluno", "Faltas"]]
+        for indice in range(1, 21):
+            linhas.append([f"Aluno_{indice}", indice])
+
+        caminho = _criar_xlsx(tmp_path / "muitas_linhas.xlsx", linhas)
+        repo = RepositorioDocumentosLocal(max_amostras=3)
+        dados = repo.ler_planilha(caminho)
+
+        assert len(dados.amostras) == 3
+        assert [amostra["Aluno"] for amostra in dados.amostras] == [
+            "Aluno_1",
+            "Aluno_2",
+            "Aluno_3",
+        ]
+
+    def test_abre_planilha_com_data_only_sem_retornar_texto_de_formula(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        caminho = _criar_xlsx(
+            tmp_path / "formulas.xlsx",
+            [
+                ["Base", "Dobro"],
+                [5, "=A2*2"],
+            ],
+        )
+        repo = RepositorioDocumentosLocal()
+        dados = repo.ler_planilha(caminho)
+
+        # Sem recálculo salvo no Excel, data_only=True lê None em vez da fórmula literal "=A2*2".
+        assert dados.amostras == ({"Base": 5, "Dobro": None},)
+
+    def test_rejeita_xlsx_inexistente(self, tmp_path: Path) -> None:
+        caminho = tmp_path / "ausente.xlsx"
+        repo = RepositorioDocumentosLocal()
+
+        with pytest.raises(DocumentoError, match="ausente.xlsx"):
+            repo.ler_planilha(caminho)
+
+    def test_rejeita_xlsx_quando_caminho_e_diretorio(self, tmp_path: Path) -> None:
+        repo = RepositorioDocumentosLocal()
+
+        with pytest.raises(DocumentoError):
+            repo.ler_planilha(tmp_path)
+
+    def test_rejeita_arquivo_xlsx_corrompido(self, tmp_path: Path) -> None:
+        caminho = tmp_path / "invalido.xlsx"
+        caminho.write_bytes(b"nao-e-um-zip-xlsx")
+        repo = RepositorioDocumentosLocal()
+
+        with pytest.raises(DocumentoError):
+            repo.ler_planilha(caminho)
+
+    def test_rejeita_planilha_completamente_vazia(self, tmp_path: Path) -> None:
+        caminho = _criar_xlsx(tmp_path / "vazia.xlsx", [])
+        repo = RepositorioDocumentosLocal()
+
+        with pytest.raises(DocumentoError):
+            repo.ler_planilha(caminho)
+
+    @pytest.mark.parametrize(
+        "linhas_sem_dados",
+        [
+            [["Nome_Aluno", "Disciplina"]],
+            [["Nome_Aluno", "Disciplina"], [None, None]],
+        ],
+    )
+    def test_rejeita_planilha_apenas_com_cabecalho_sem_linhas_de_dados(
+        self,
+        tmp_path: Path,
+        linhas_sem_dados: list[list[object]],
+    ) -> None:
+        caminho = _criar_xlsx(tmp_path / "sem_dados.xlsx", linhas_sem_dados)
+        repo = RepositorioDocumentosLocal()
+
+        with pytest.raises(DocumentoError):
+            repo.ler_planilha(caminho)
+
+    def test_rejeita_planilha_quando_validacao_de_cabecalho_falha(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        caminho = _criar_xlsx(
+            tmp_path / "cabecalho_invalido.xlsx",
+            [
+                ["Nome Participante", "Disciplina"],
+                ["Carlos", "História"],
+            ],
+        )
+        repo = RepositorioDocumentosLocal()
+
+        with pytest.raises(DocumentoError):
+            repo.ler_planilha(caminho)
+
+
+class TestSalvarTemplate:
+    def test_salva_template_substituido_preservando_arquivo_original(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        originais = [
+            "Prezada Maria Silva, o aluno João Silva teve 5 faltas.",
+            "Disciplina: Matemática.",
+        ]
+        entrada = _criar_docx(tmp_path / "entrada.docx", originais)
+        saida = tmp_path / "template.docx"
+        repo = RepositorioDocumentosLocal()
+
+        repo.salvar_template(
+            entrada,
+            {
+                "Maria Silva": "Nome_Responsavel",
+                "João Silva": "Nome_Aluno",
+                "5": "Faltas",
+                "Matemática": "Disciplina",
+            },
+            saida,
+        )
+
+        assert _ler_paragrafos_docx(saida) == [
+            "Prezada {{ Nome_Responsavel }}, o aluno {{ Nome_Aluno }} teve {{ Faltas }} faltas.",
+            "Disciplina: {{ Disciplina }}.",
+        ]
+        assert _ler_paragrafos_docx(entrada) == originais
+
+    def test_substitui_trechos_divididos_entre_runs_preservando_formatacao(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        entrada = tmp_path / "multiplos_runs.docx"
+        doc = Document()
+        paragrafo = doc.add_paragraph()
+        run_prefixo = paragrafo.add_run("Prezada ")
+        run_prefixo.italic = True
+
+        run_inicio_nome = paragrafo.add_run("Maria ")
+        run_inicio_nome.bold = True
+        run_inicio_nome.font.size = Pt(14)
+
+        run_meio_nome = paragrafo.add_run("Sil")
+        run_meio_nome.underline = True
+
+        run_meio_texto = paragrafo.add_run("va, nota ")
+        run_meio_texto.italic = True
+
+        run_nota = paragrafo.add_run("9,5")
+        run_nota.underline = True
+
+        run_fim_sufixo = paragrafo.add_run(" confirmada!")
+        run_fim_sufixo.italic = True
+        doc.save(str(entrada))
+
+        saida = tmp_path / "saida_runs.docx"
+        repo = RepositorioDocumentosLocal()
+        repo.salvar_template(
+            entrada,
+            {"Maria Silva": "Nome_Responsavel", "9,5": "Nota"},
+            saida,
+        )
+
+        doc_saida = Document(str(saida))
+        paragrafo_saida = doc_saida.paragraphs[0]
+        assert paragrafo_saida.text == (
+            "Prezada {{ Nome_Responsavel }}, nota {{ Nota }} confirmada!"
+        )
+
+        runs_nao_vazios = [r for r in paragrafo_saida.runs if r.text]
+        assert runs_nao_vazios[0].text == "Prezada "
+        assert runs_nao_vazios[0].italic is True
+
+        run_nome = next(r for r in runs_nao_vazios if "{{ Nome_Responsavel }}" in r.text)
+        assert run_nome.bold is True
+        assert run_nome.font.size == Pt(14)
+
+        run_nota_saida = next(r for r in runs_nao_vazios if "{{ Nota }}" in r.text)
+        assert run_nota_saida.underline is True
+
+        assert runs_nao_vazios[-1].text.endswith("confirmada!")
+        assert runs_nao_vazios[-1].italic is True
+
+    def test_substitui_trechos_em_celulas_de_tabelas(self, tmp_path: Path) -> None:
+        entrada = tmp_path / "tabela.docx"
+        doc = Document()
+        doc.add_paragraph("Recibo para Maria Silva")
+        tabela = doc.add_table(rows=2, cols=2)
+        tabela.cell(0, 0).text = "Responsável"
+        tabela.cell(0, 1).text = "Valor"
+        celula_detalhe = tabela.cell(1, 0)
+        celula_detalhe.text = "João Silva"
+        celula_detalhe.add_paragraph("Curso: Matemática")
+        tabela.cell(1, 1).text = "R$ 480,00"
+        doc.save(str(entrada))
+
+        saida = tmp_path / "saida_tabela.docx"
+        repo = RepositorioDocumentosLocal()
+        repo.salvar_template(
+            entrada,
+            {
+                "Maria Silva": "Nome_Responsavel",
+                "João Silva": "Nome_Aluno",
+                "Matemática": "Disciplina",
+                "R$ 480,00": "Valor",
+            },
+            saida,
+        )
+
+        doc_saida = Document(str(saida))
+        assert [p.text for p in doc_saida.paragraphs] == ["Recibo para {{ Nome_Responsavel }}"]
+        tabela_saida = doc_saida.tables[0]
+        assert [p.text for p in tabela_saida.cell(1, 0).paragraphs] == [
+            "{{ Nome_Aluno }}",
+            "Curso: {{ Disciplina }}",
+        ]
+        assert tabela_saida.cell(1, 1).text == "{{ Valor }}"
+
+    def test_substitui_trechos_em_celulas_mescladas_de_tabela(self, tmp_path: Path) -> None:
+        entrada = tmp_path / "tabela_mesclada.docx"
+        doc = Document()
+        tabela = doc.add_table(rows=2, cols=2)
+        celula_topo = tabela.cell(0, 0).merge(tabela.cell(0, 1))
+        celula_topo.text = "Responsável: Maria Silva"
+        tabela.cell(1, 0).text = "Disciplina"
+        tabela.cell(1, 1).text = "Matemática"
+        doc.save(str(entrada))
+
+        saida = tmp_path / "saida_tabela_mesclada.docx"
+        repo = RepositorioDocumentosLocal()
+        repo.salvar_template(
+            entrada,
+            {"Maria Silva": "Nome_Responsavel", "Matemática": "Disciplina"},
+            saida,
+        )
+
+        doc_saida = Document(str(saida))
+        tabela_saida = doc_saida.tables[0]
+        assert tabela_saida.cell(0, 0).text == "Responsável: {{ Nome_Responsavel }}"
+        assert tabela_saida.cell(1, 1).text == "{{ Disciplina }}"
+
+    def test_cria_diretorios_pai_inexistentes_ao_salvar(self, tmp_path: Path) -> None:
+        entrada = _criar_docx(tmp_path / "base.docx", ["Aluno João Silva."])
+        saida = tmp_path / "aninhado" / "subpasta" / "template.docx"
+        repo = RepositorioDocumentosLocal()
+
+        repo.salvar_template(entrada, {"João Silva": "Nome_Aluno"}, saida)
+
+        assert saida.is_file()
+        assert _ler_paragrafos_docx(saida) == ["Aluno {{ Nome_Aluno }}."]
+
+    def test_rejeita_salvar_quando_entrada_inexistente(self, tmp_path: Path) -> None:
+        repo = RepositorioDocumentosLocal()
+
+        with pytest.raises(DocumentoError):
+            repo.salvar_template(
+                tmp_path / "nao_existe.docx",
+                {"João": "Nome"},
+                tmp_path / "saida.docx",
+            )
+
+    def test_rejeita_salvar_quando_entrada_e_diretorio(self, tmp_path: Path) -> None:
+        repo = RepositorioDocumentosLocal()
+
+        with pytest.raises(DocumentoError):
+            repo.salvar_template(
+                tmp_path,
+                {"João": "Nome"},
+                tmp_path / "saida.docx",
+            )
+
+    def test_rejeita_salvar_quando_entrada_corrompida(self, tmp_path: Path) -> None:
+        entrada = tmp_path / "corrompida.docx"
+        entrada.write_text("invalido", encoding="utf-8")
+        repo = RepositorioDocumentosLocal()
+
+        with pytest.raises(DocumentoError):
+            repo.salvar_template(
+                entrada,
+                {"João": "Nome"},
+                tmp_path / "saida.docx",
+            )
+
+    def test_rejeita_salvar_com_mapeamento_vazio_sem_criar_saida(self, tmp_path: Path) -> None:
+        entrada = _criar_docx(tmp_path / "base.docx", ["Aluno João Silva."])
+        saida = tmp_path / "saida.docx"
+        repo = RepositorioDocumentosLocal()
+
+        with pytest.raises(DocumentoError):
+            repo.salvar_template(entrada, {}, saida)
+
+        assert not saida.exists()
+
+    def test_rejeita_salvar_quando_caminho_saida_e_diretorio(self, tmp_path: Path) -> None:
+        entrada = _criar_docx(tmp_path / "base.docx", ["Aluno João Silva."])
+        diretorio_saida = tmp_path / "pasta_existente"
+        diretorio_saida.mkdir()
+        repo = RepositorioDocumentosLocal()
+
+        with pytest.raises(DocumentoError):
+            repo.salvar_template(entrada, {"João Silva": "Nome_Aluno"}, diretorio_saida)
+
+
+class TestCompatibilidadeDocxTplEFixtures:
+    def test_gera_template_identico_ao_docx_esperado_das_fixtures(
+        self,
+        tmp_path: Path,
+        cenario_fixture: CenarioFixture,
+    ) -> None:
+        saida = tmp_path / "template_gerado.docx"
+        repo = RepositorioDocumentosLocal()
+
+        repo.salvar_template(
+            cenario_fixture.docx_entrada,
+            cenario_fixture.mapeamento,
+            saida,
+        )
+
+        assert _ler_paragrafos_docx(saida) == _ler_paragrafos_docx(
+            cenario_fixture.docx_esperado
+        )
+
+    def test_renderiza_template_gerado_com_docxtpl_e_dados_da_planilha(
+        self,
+        tmp_path: Path,
+        cenario_fixture: CenarioFixture,
+    ) -> None:
+        template_gerado = tmp_path / "template_gerado.docx"
+        repo = RepositorioDocumentosLocal()
+        dados = repo.ler_planilha(cenario_fixture.xlsx_entrada)
+
+        repo.salvar_template(
+            cenario_fixture.docx_entrada,
+            cenario_fixture.mapeamento,
+            template_gerado,
+        )
+
+        contexto = dict(dados.amostras[0])
+        doc_renderizado = _renderizar_docxtpl(
+            template_gerado,
+            contexto,
+            tmp_path / "renderizado.docx",
+        )
+        doc_previsto = _renderizar_docxtpl(
+            cenario_fixture.docx_esperado,
+            contexto,
+            tmp_path / "previsto_renderizado.docx",
+        )
+
+        texto_renderizado = "\n".join(p.text for p in doc_renderizado.paragraphs)
+        texto_previsto = "\n".join(p.text for p in doc_previsto.paragraphs)
+
+        assert "{{" not in texto_renderizado and "}}" not in texto_renderizado
+        assert texto_renderizado == texto_previsto
+
+    def test_renderiza_template_com_multiplos_runs_e_tabela_via_docxtpl(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        entrada = tmp_path / "complexo.docx"
+        doc = Document()
+        paragrafo = doc.add_paragraph()
+        paragrafo.add_run("Olá ").bold = True
+        paragrafo.add_run("Maria ")
+        paragrafo.add_run("Silva")
+        paragrafo.add_run(".")
+
+        tabela = doc.add_table(rows=1, cols=2)
+        tabela.cell(0, 0).text = "Disciplina"
+        tabela.cell(0, 1).text = "Matemática"
+        doc.save(str(entrada))
+
+        template_gerado = tmp_path / "template_complexo.docx"
+        repo = RepositorioDocumentosLocal()
+        repo.salvar_template(
+            entrada,
+            {"Maria Silva": "Nome_Responsavel", "Matemática": "Disciplina"},
+            template_gerado,
+        )
+
+        doc_renderizado = _renderizar_docxtpl(
+            template_gerado,
+            {"Nome_Responsavel": "Ana Souza", "Disciplina": "História"},
+            tmp_path / "complexo_renderizado.docx",
+        )
+
+        assert [p.text for p in doc_renderizado.paragraphs] == ["Olá Ana Souza."]
+        assert doc_renderizado.tables[0].cell(0, 1).text == "História"

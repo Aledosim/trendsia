@@ -1,0 +1,218 @@
+"""Testes unitários em memória do adaptador de documentos (contrato e lógica pura)."""
+
+import inspect
+import keyword
+from typing import Any, get_protocol_members
+
+import pytest
+
+import gerador_templates.infra.documentos as modulo_documentos
+from gerador_templates.infra.documentos import RepositorioDocumentosLocal
+from gerador_templates.nucleo.contratos import RepositorioDocumentos
+from gerador_templates.nucleo.erros import DocumentoError, GeradorTemplatesError
+
+
+def _extrair_assinatura(
+    funcao: object,
+    *,
+    ignorar_self: bool = False,
+) -> list[tuple[str, inspect._ParameterKind, object]]:
+    parametros = list(inspect.signature(funcao).parameters.values())
+    if ignorar_self:
+        parametros = parametros[1:]
+    return [(param.name, param.kind, param.default) for param in parametros]
+
+
+class TestContratoEConfiguracao:
+    def test_documento_error_herda_de_gerador_templates_error(self) -> None:
+        assert issubclass(DocumentoError, GeradorTemplatesError)
+
+    def test_repositorio_satisfaz_protocolo_e_assinaturas(self) -> None:
+        repo = RepositorioDocumentosLocal()
+        assert isinstance(repo, RepositorioDocumentos)
+
+        for nome_metodo in sorted(get_protocol_members(RepositorioDocumentos)):
+            membro_protocolo = getattr(RepositorioDocumentos, nome_metodo)
+            if not callable(membro_protocolo):
+                continue
+            params_protocolo = _extrair_assinatura(membro_protocolo, ignorar_self=True)
+            params_impl = _extrair_assinatura(getattr(repo, nome_metodo))
+            assert params_impl == params_protocolo
+
+    def test_max_amostras_usa_padrao_seguro(self) -> None:
+        repo = RepositorioDocumentosLocal()
+        assert repo.max_amostras == 5
+
+    @pytest.mark.parametrize("max_amostras", [1, 3, 10])
+    def test_aceita_max_amostras_inteiro_positivo(self, max_amostras: int) -> None:
+        repo = RepositorioDocumentosLocal(max_amostras=max_amostras)
+        assert repo.max_amostras == max_amostras
+
+    @pytest.mark.parametrize("max_amostras", [True, False, "5", 2.5, None])
+    def test_rejeita_max_amostras_tipo_invalido(self, max_amostras: Any) -> None:
+        with pytest.raises(TypeError, match="max_amostras"):
+            RepositorioDocumentosLocal(max_amostras=max_amostras)
+
+    @pytest.mark.parametrize("max_amostras", [0, -1, -10])
+    def test_rejeita_max_amostras_menor_ou_igual_a_zero(self, max_amostras: int) -> None:
+        with pytest.raises(ValueError, match="max_amostras"):
+            RepositorioDocumentosLocal(max_amostras=max_amostras)
+
+
+class TestValidacaoColunas:
+    def test_aceita_identificadores_validos_e_remove_espacos_nas_extremidades(self) -> None:
+        colunas = modulo_documentos.validar_colunas(
+            [" Nome_Aluno ", "\tDisciplina_2\n", "_Codigo"]
+        )
+        assert colunas == ("Nome_Aluno", "Disciplina_2", "_Codigo")
+
+    def test_rejeita_lista_de_colunas_vazia(self) -> None:
+        with pytest.raises(DocumentoError):
+            modulo_documentos.validar_colunas([])
+
+    @pytest.mark.parametrize("cabecalho_vazio", [None, "", "   ", "\t\n"])
+    def test_rejeita_cabecalho_com_celula_vazia(self, cabecalho_vazio: object) -> None:
+        with pytest.raises(DocumentoError):
+            modulo_documentos.validar_colunas(["Nome_Aluno", cabecalho_vazio, "Disciplina"])
+
+    @pytest.mark.parametrize("valor_nao_texto", [123, 4.5, True, False])
+    def test_rejeita_cabecalho_com_valor_nao_textual(self, valor_nao_texto: object) -> None:
+        with pytest.raises(DocumentoError):
+            modulo_documentos.validar_colunas([valor_nao_texto, "Disciplina"])
+
+    @pytest.mark.parametrize(
+        "coluna_invalida",
+        ["Nome Participante", "Nome\tAluno", "Nome\nAluno"],
+    )
+    def test_rejeita_coluna_com_espacos_internos(self, coluna_invalida: str) -> None:
+        with pytest.raises(DocumentoError):
+            modulo_documentos.validar_colunas([coluna_invalida, "Disciplina"])
+
+    def test_rejeita_colunas_duplicadas_inclusive_apos_strip(self) -> None:
+        with pytest.raises(DocumentoError):
+            modulo_documentos.validar_colunas(["Aluno", " Aluno "])
+
+    @pytest.mark.parametrize(
+        "identificador_invalido",
+        ["Nome-Aluno", "1Coluna", "Valor(R$)", "col.nome", "email@dominio"],
+    )
+    def test_rejeita_coluna_que_nao_e_identificador_valido(
+        self,
+        identificador_invalido: str,
+    ) -> None:
+        with pytest.raises(DocumentoError):
+            modulo_documentos.validar_colunas([identificador_invalido, "Disciplina"])
+
+    @pytest.mark.parametrize(
+        "palavra_reservada",
+        [*keyword.kwlist, "true", "false", "none", "self"],
+    )
+    def test_rejeita_coluna_com_palavra_reservada_python_ou_jinja(
+        self,
+        palavra_reservada: str,
+    ) -> None:
+        with pytest.raises(DocumentoError):
+            modulo_documentos.validar_colunas([palavra_reservada, "Disciplina"])
+
+
+class TestSubstituicaoTextoPura:
+    def test_substitui_campos_basicos(self) -> None:
+        texto = "Prezada Maria Silva, o aluno João Silva teve 5 faltas."
+        resultado = modulo_documentos.substituir_trechos_texto(
+            texto,
+            {
+                "Maria Silva": "Nome_Responsavel",
+                "João Silva": "Nome_Aluno",
+                "5": "Faltas",
+            },
+        )
+        assert resultado == (
+            "Prezada {{ Nome_Responsavel }}, o aluno {{ Nome_Aluno }} teve {{ Faltas }} faltas."
+        )
+
+    def test_ordena_por_comprimento_decrescente_para_trechos_sobrepostos(self) -> None:
+        resultado = modulo_documentos.substituir_trechos_texto(
+            "Prezada Maria Silva, assinatura de Silva.",
+            {
+                "Silva": "Sobrenome",
+                "Maria Silva": "Nome_Completo",
+            },
+        )
+        assert resultado == "Prezada {{ Nome_Completo }}, assinatura de {{ Sobrenome }}."
+
+    def test_respeita_fronteiras_de_palavra_evitando_substituicao_parcial(self) -> None:
+        resultado = modulo_documentos.substituir_trechos_texto(
+            "Cota 5 do bloco 15 e lote 50. Ana comeu banana como analista; Ana confirmou.",
+            {"5": "Cota", "Ana": "Nome"},
+        )
+        assert resultado == (
+            "Cota {{ Cota }} do bloco 15 e lote 50. "
+            "{{ Nome }} comeu banana como analista; {{ Nome }} confirmou."
+        )
+
+    def test_substitui_trechos_com_moeda_data_percentual_acentos_e_metacaracteres_regex(
+        self,
+    ) -> None:
+        resultado = modulo_documentos.substituir_trechos_texto(
+            (
+                "Valor R$ 1.250,00 (líquido) com 5% até 10/08/2026 "
+                "na turma C++ [A+B] para João/Maria."
+            ),
+            {
+                "R$ 1.250,00 (líquido)": "Valor",
+                "5%": "Desconto",
+                "10/08/2026": "Vencimento",
+                "C++": "Curso",
+                "[A+B]": "Turma",
+                "João": "Aluno_1",
+                "Maria": "Aluno_2",
+            },
+        )
+        assert resultado == (
+            "Valor {{ Valor }} com {{ Desconto }} até {{ Vencimento }} "
+            "na turma {{ Curso }} {{ Turma }} para {{ Aluno_1 }}/{{ Aluno_2 }}."
+        )
+
+    def test_substituicao_em_passagem_unica_sem_cascata(self) -> None:
+        resultado = modulo_documentos.substituir_trechos_texto(
+            "Olá Maria, veja o Nome abaixo.",
+            {"Maria": "Nome", "Nome": "Titulo"},
+        )
+        assert resultado == "Olá {{ Nome }}, veja o {{ Titulo }} abaixo."
+
+    def test_substitui_multiplas_ocorrencias_e_preserva_texto_sem_correspondencia(self) -> None:
+        resultado = modulo_documentos.substituir_trechos_texto(
+            "Aluno João Silva compareceu; João Silva assinou.",
+            {"João Silva": "Aluno", "Ausente": "Outro"},
+        )
+        assert resultado == "Aluno {{ Aluno }} compareceu; {{ Aluno }} assinou."
+
+    def test_rejeita_mapeamento_vazio(self) -> None:
+        with pytest.raises(DocumentoError):
+            modulo_documentos.substituir_trechos_texto("Texto qualquer", {})
+
+    @pytest.mark.parametrize("trecho_invalido", ["", "   "])
+    def test_rejeita_trecho_vazio_ou_em_branco_no_mapeamento(
+        self,
+        trecho_invalido: str,
+    ) -> None:
+        with pytest.raises(DocumentoError):
+            modulo_documentos.substituir_trechos_texto(
+                "Texto qualquer",
+                {trecho_invalido: "Coluna"},
+            )
+
+    @pytest.mark.parametrize("coluna_invalida", ["", "Nome Coluna", "1Coluna", "class"])
+    def test_rejeita_coluna_invalida_no_mapeamento(self, coluna_invalida: str) -> None:
+        with pytest.raises(DocumentoError):
+            modulo_documentos.substituir_trechos_texto(
+                "Texto com João",
+                {"João": coluna_invalida},
+            )
+
+    def test_normaliza_espacos_nas_bordas_da_coluna_no_mapeamento(self) -> None:
+        resultado = modulo_documentos.substituir_trechos_texto(
+            "Prezado João.",
+            {"João": " Nome_Aluno\t"},
+        )
+        assert resultado == "Prezado {{ Nome_Aluno }}."
