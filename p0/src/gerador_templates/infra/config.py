@@ -1,13 +1,22 @@
 """Carregamento e validação das configurações de acesso à LLM via .env e ambiente."""
 
+import math
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlparse
+
+from dotenv import dotenv_values
+
+from gerador_templates.nucleo.erros import ConfiguracaoError
 
 _HOST_PROXY_INSTITUCIONAL = "http://devel-llm.eastus.cloudapp.azure.com"
 _MODELO_PADRAO = "qwen3.5:9b-q4_K_M"
 _TIMEOUT_PADRAO = 300.0
 _VERIFY_SSL_PADRAO = True
+_VALORES_VERDADEIROS = frozenset({"true", "1", "yes", "sim", "s", "y"})
+_VALORES_FALSOS = frozenset({"false", "0", "no", "nao", "não", "n"})
 
 
 @dataclass(frozen=True)
@@ -21,10 +30,135 @@ class ConfiguracaoLLM:
     verify_ssl: bool = _VERIFY_SSL_PADRAO
 
 
+def _carregar_dotenv(caminho_env: Path | None) -> dict[str, str]:
+    if caminho_env is not None:
+        if caminho_env.is_dir():
+            raise ConfiguracaoError(f"O caminho .env aponta para um diretório: {caminho_env}")
+        if not caminho_env.is_file():
+            raise ConfiguracaoError(f"Arquivo .env não encontrado: {caminho_env}")
+        alvo = caminho_env
+    else:
+        alvo = Path(".env")
+        if not alvo.is_file():
+            return {}
+
+    try:
+        bruto = dotenv_values(alvo, encoding="utf-8", interpolate=True)
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ConfiguracaoError(f"Não foi possível ler o arquivo .env '{alvo}': {exc}") from exc
+
+    valores: dict[str, str] = {}
+    for chave, valor in bruto.items():
+        valores[chave] = valor if valor is not None else ""
+    return valores
+
+
+def _obter_valor(
+    chave: str,
+    ambiente: Mapping[str, str],
+    valores_env: Mapping[str, str],
+) -> str | None:
+    if chave in ambiente:
+        return ambiente[chave].strip()
+    if chave in valores_env:
+        return valores_env[chave].strip()
+    return None
+
+
+def _validar_base_url(url: str) -> str:
+    if not url:
+        raise ConfiguracaoError("LLM_BASE_URL não pode ser vazia.")
+    partes_url = urlparse(url)
+    try:
+        porta = partes_url.port
+    except ValueError as exc:
+        raise ConfiguracaoError(f"LLM_BASE_URL inválida: porta fora do intervalo ({url}).") from exc
+
+    if (
+        partes_url.scheme not in {"http", "https"}
+        or not partes_url.hostname
+        or any(caractere.isspace() for caractere in url)
+        or (porta is not None and not (1 <= porta <= 65535))
+    ):
+        raise ConfiguracaoError(f"LLM_BASE_URL inválida: {url}")
+    return url
+
+
+def _compor_url_proxy(porta_bruta: str) -> str:
+    if not (porta_bruta.isascii() and porta_bruta.isdigit()):
+        raise ConfiguracaoError(f"LLM_PROXY_PORT inválida: '{porta_bruta}'")
+    porta = int(porta_bruta)
+    if not (1 <= porta <= 65535):
+        raise ConfiguracaoError(f"LLM_PROXY_PORT deve estar entre 1 e 65535: {porta}")
+    return f"{_HOST_PROXY_INSTITUCIONAL}:{porta}/v1"
+
+
+def _resolver_base_url(
+    ambiente: Mapping[str, str],
+    valores_env: Mapping[str, str],
+) -> str:
+    for fonte in (ambiente, valores_env):
+        if "LLM_BASE_URL" in fonte:
+            return _validar_base_url(fonte["LLM_BASE_URL"].strip())
+        if "LLM_PROXY_PORT" in fonte:
+            return _compor_url_proxy(fonte["LLM_PROXY_PORT"].strip())
+    raise ConfiguracaoError("Defina LLM_BASE_URL ou LLM_PROXY_PORT.")
+
+
+def _resolver_timeout(valor: str | None) -> float:
+    if not valor:
+        return _TIMEOUT_PADRAO
+    try:
+        timeout = float(valor)
+    except ValueError as exc:
+        raise ConfiguracaoError(f"LLM_TIMEOUT inválido: '{valor}'") from exc
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ConfiguracaoError(f"LLM_TIMEOUT deve ser um número positivo: '{valor}'")
+    return timeout
+
+
+def _resolver_verify_ssl(valor: str | None) -> bool:
+    if not valor:
+        return _VERIFY_SSL_PADRAO
+    normalizado = valor.lower()
+    if normalizado in _VALORES_VERDADEIROS:
+        return True
+    if normalizado in _VALORES_FALSOS:
+        return False
+    raise ConfiguracaoError(f"LLM_VERIFY_SSL inválido: '{valor}'")
+
+
 def carregar_configuracao_llm(
     *,
     caminho_env: Path | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> ConfiguracaoLLM:
     """Lê variáveis de ambiente e arquivo .env e retorna uma ConfiguracaoLLM válida."""
-    return None  # type: ignore[return-value]
+    valores_env = _carregar_dotenv(caminho_env)
+    ambiente = os.environ if environ is None else environ
+
+    erros: list[str] = []
+    base_url = ""
+    try:
+        base_url = _resolver_base_url(ambiente, valores_env)
+    except ConfiguracaoError as exc:
+        erros.append(str(exc))
+
+    api_key = _obter_valor("LLM_API_KEY", ambiente, valores_env) or ""
+    if not api_key:
+        erros.append("LLM_API_KEY é obrigatória e não pode ser vazia.")
+
+    if erros:
+        raise ConfiguracaoError(" ".join(erros))
+
+    model = _obter_valor("LLM_MODEL", ambiente, valores_env) or _MODELO_PADRAO
+    timeout = _resolver_timeout(_obter_valor("LLM_TIMEOUT", ambiente, valores_env))
+    verify_ssl = _resolver_verify_ssl(_obter_valor("LLM_VERIFY_SSL", ambiente, valores_env))
+
+    return ConfiguracaoLLM(
+        base_url=base_url,
+        api_key=api_key,
+        model=model,
+        timeout=timeout,
+        verify_ssl=verify_ssl,
+    )

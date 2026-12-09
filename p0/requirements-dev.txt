@@ -4,4 +4,3 @@ pytest-mock
 python-docx
 openpyxl
 docxtpl
-python-dotenv

@@ -416,6 +416,29 @@ class TestCarregamentoDeArquivoDotEnv:
         with pytest.raises(ConfiguracaoError):
             carregar_configuracao_llm(caminho_env=arquivo_env)
 
+    def test_leitura_de_dotenv_usa_encoding_utf8_explicitamente(
+        self,
+        escrever_env: _EscreverEnv,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        arquivo_env = escrever_env(
+            "LLM_BASE_URL=http://localhost:11434/v1\nLLM_API_KEY=chave-teste\n"
+        )
+        kwargs_capturados: dict[str, object] = {}
+
+        def _espiar_dotenv_values(*_args: object, **kwargs: object) -> dict[str, str | None]:
+            kwargs_capturados.update(kwargs)
+            return {
+                "LLM_BASE_URL": "http://localhost:11434/v1",
+                "LLM_API_KEY": "chave-teste",
+            }
+
+        monkeypatch.setattr("gerador_templates.infra.config.dotenv_values", _espiar_dotenv_values)
+
+        carregar_configuracao_llm(caminho_env=arquivo_env, environ={})
+
+        assert kwargs_capturados.get("encoding") == "utf-8"
+
 
 class TestPrecedenciaECombinacao:
     def test_variavel_de_ambiente_sobrescreve_valor_do_dotenv(
