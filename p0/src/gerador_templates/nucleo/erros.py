@@ -5,6 +5,10 @@ class GeradorTemplatesError(Exception):
     """Exceção base para todos os erros de domínio da aplicação."""
 
 
+class ConfiguracaoError(GeradorTemplatesError):
+    """Erro na leitura ou validação das configurações da aplicação."""
+
+
 class LLMError(GeradorTemplatesError):
     """Erro na comunicação ou resposta do serviço de LLM."""
 
