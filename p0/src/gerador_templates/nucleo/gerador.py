@@ -1,6 +1,7 @@
 """Orquestrador de domínio para geração de templates Jinja a partir de documentos e planilhas."""
 
 from pathlib import Path
+from typing import cast
 
 from gerador_templates.nucleo.contratos import (
     CallbackProgresso,
@@ -22,10 +23,12 @@ def _validar_max_tentativas(valor: object) -> int:
     return valor
 
 
-def _validar_on_progresso(callback: CallbackProgresso | None) -> CallbackProgresso | None:
-    if callback is not None and not callable(callback):
+def _validar_on_progresso(callback: object) -> CallbackProgresso | None:
+    if callback is None:
+        return None
+    if not callable(callback):
         raise TypeError("on_progresso deve ser chamável ou None.")
-    return callback
+    return cast(CallbackProgresso, callback)
 
 
 class GeradorTemplates:
@@ -43,8 +46,18 @@ class GeradorTemplates:
         self._documentos = documentos
         self._extrator = extrator
         self._validador = validador
-        self.max_tentativas = _validar_max_tentativas(max_tentativas)
-        self.on_progresso = _validar_on_progresso(on_progresso)
+        self._max_tentativas = _validar_max_tentativas(max_tentativas)
+        self._on_progresso = _validar_on_progresso(on_progresso)
+
+    @property
+    def max_tentativas(self) -> int:
+        """Número máximo de tentativas de extração e validação."""
+        return self._max_tentativas
+
+    @property
+    def on_progresso(self) -> CallbackProgresso | None:
+        """Callback opcional notificado a cada etapa da geração."""
+        return self._on_progresso
 
     def gerar(
         self,
@@ -95,7 +108,7 @@ class GeradorTemplates:
         dados_planilha: DadosPlanilha,
     ) -> tuple[dict[str, str], int]:
         erro_anterior: str | None = None
-        for tentativa in range(1, self.max_tentativas + 1):
+        for tentativa in range(1, self._max_tentativas + 1):
             resposta_bruta = self._extrator.extrair(
                 texto_base,
                 dados_planilha,
@@ -109,16 +122,16 @@ class GeradorTemplates:
                 )
                 return mapeamento, tentativa
             except ValidacaoMapeamentoError as exc:
-                if tentativa == self.max_tentativas:
+                if tentativa == self._max_tentativas:
                     raise
-                erro_anterior = str(exc)
+                erro_anterior = str(exc).strip() or "Erro de validação no mapeamento."
                 self._notificar(
                     EtapaGeracao.RETENTATIVA_VALIDACAO,
-                    f"Tentativa {tentativa}/{self.max_tentativas} falhou ({erro_anterior}). Tentando corrigir...",
+                    f"Tentativa {tentativa}/{self._max_tentativas} falhou ({erro_anterior}). Tentando corrigir...",
                 )
 
         raise AssertionError("Fluxo inalcançável (max_tentativas >= 1)")
 
     def _notificar(self, etapa: EtapaGeracao, mensagem: str) -> None:
-        if self.on_progresso is not None:
-            self.on_progresso(etapa, mensagem)
+        if self._on_progresso is not None:
+            self._on_progresso(etapa, mensagem)
