@@ -124,6 +124,10 @@ class RegistroEventos:
         """Retorna notificações emitidas entre a N-ésima chamada de metodo_inicio e a M-ésima de metodo_fim (1-based)."""
         inicio = self._indice_metodo(metodo_inicio, vez=vez_inicio)
         fim = self._indice_metodo(metodo_fim, vez=vez_fim)
+        assert inicio < fim, (
+            f"Esperava '{metodo_inicio}' (#{vez_inicio}) antes de '{metodo_fim}' (#{vez_fim}). "
+            f"Chamados: {self.metodos_chamados()}"
+        )
         return self._filtrar_notificacoes(self.itens[inicio + 1 : fim])
 
     def _filtrar_notificacoes(
@@ -200,18 +204,18 @@ class FakeRepositorioDocumentos:
 
     def ler_docx(self, caminho: Path) -> str:
         self.registro.registrar_chamada_metodo("documentos.ler_docx")
+        self.leituras_docx.append(caminho)
         if self.erro_ler_docx is not None:
             raise self.erro_ler_docx
-        self.leituras_docx.append(caminho)
         if len(self.textos_docx) > 1:
             return self.textos_docx.pop(0)
         return self.textos_docx[0]
 
     def ler_planilha(self, caminho: Path) -> DadosPlanilha:
         self.registro.registrar_chamada_metodo("documentos.ler_planilha")
+        self.leituras_planilha.append(caminho)
         if self.erro_ler_planilha is not None:
             raise self.erro_ler_planilha
-        self.leituras_planilha.append(caminho)
         if len(self.planilhas_xlsx) > 1:
             return self.planilhas_xlsx.pop(0)
         return self.planilhas_xlsx[0]
@@ -223,8 +227,6 @@ class FakeRepositorioDocumentos:
         caminho_saida: Path,
     ) -> None:
         self.registro.registrar_chamada_metodo("documentos.salvar_template")
-        if self.erro_salvar is not None:
-            raise self.erro_salvar
         self.salvamentos.append(
             ChamadaSalvamento(
                 caminho_entrada=caminho_entrada,
@@ -232,6 +234,8 @@ class FakeRepositorioDocumentos:
                 caminho_saida=caminho_saida,
             )
         )
+        if self.erro_salvar is not None:
+            raise self.erro_salvar
 
 
 @dataclass
@@ -357,16 +361,27 @@ class TestContratosEArquitetura:
         arvore = ast.parse(caminho_modulo.read_text(encoding="utf-8"))
 
         pacotes_proibidos = {"openai", "httpx", "dotenv", "docx", "openpyxl", "docxtpl"}
-        pacotes_importados: set[str] = set()
+        prefixos_internos_proibidos = ("gerador_templates.infra", "gerador_templates.cli")
+        modulos_importados: set[str] = set()
 
         for no in ast.walk(arvore):
             if isinstance(no, ast.Import):
                 for alias in no.names:
-                    pacotes_importados.add(alias.name.split(".")[0])
-            elif isinstance(no, ast.ImportFrom) and no.module is not None:
-                pacotes_importados.add(no.module.split(".")[0])
+                    modulos_importados.add(alias.name)
+            elif isinstance(no, ast.ImportFrom):
+                assert no.level <= 1, (
+                    f"Import relativo saindo de nucleo/ não permitido: level={no.level}, module={no.module}"
+                )
+                if no.module is not None:
+                    modulos_importados.add(no.module)
 
-        assert not (pacotes_importados & pacotes_proibidos)
+        pacotes_raiz = {m.split(".")[0] for m in modulos_importados}
+        assert not (pacotes_raiz & pacotes_proibidos)
+        assert not any(
+            m == prefixo or m.startswith(f"{prefixo}.")
+            for m in modulos_importados
+            for prefixo in prefixos_internos_proibidos
+        )
 
 
 class TestValidacaoParametros:
@@ -442,6 +457,25 @@ class TestValidacaoParametros:
                 on_progresso=on_progresso,
             )
 
+    def test_propriedades_de_configuracao_sao_somente_leitura(
+        self,
+        cenario: CenarioEntrada,
+    ) -> None:
+        repo, extrator, validador, registro = _criar_dependencias(cenario)
+        gerador = GeradorTemplates(
+            documentos=repo,
+            extrator=extrator,
+            validador=validador,
+            max_tentativas=2,
+            on_progresso=registro.registrar_progresso,
+        )
+
+        with pytest.raises(AttributeError):
+            gerador.max_tentativas = 0  # type: ignore[misc]
+
+        with pytest.raises(AttributeError):
+            gerador.on_progresso = None  # type: ignore[misc]
+
 
 class TestFluxoPrincipal:
     def test_orquestra_leitura_extracao_validacao_e_salvamento_na_ordem(
@@ -497,16 +531,32 @@ class TestFluxoPrincipal:
             tentativas_utilizadas=1,
         )
 
-    def test_executa_normalmente_sem_callback_de_progresso(
+    def test_mutacao_do_mapeamento_em_salvar_template_nao_afeta_resultado(
         self,
         cenario: CenarioEntrada,
     ) -> None:
         repo, extrator, validador, _ = _criar_dependencias(cenario)
+
+        class _RepoQueMutaMapeamento(FakeRepositorioDocumentos):
+            def salvar_template(
+                self,
+                caminho_entrada: Path,
+                mapeamento: dict[str, str],
+                caminho_saida: Path,
+            ) -> None:
+                super().salvar_template(caminho_entrada, mapeamento, caminho_saida)
+                mapeamento["INJETADO"] = "Coluna_Injetada"
+                mapeamento.pop("250", None)
+
+        repo_mutante = _RepoQueMutaMapeamento(
+            textos_docx=repo.textos_docx,
+            planilhas_xlsx=repo.planilhas_xlsx,
+            registro=repo.registro,
+        )
         gerador = GeradorTemplates(
-            documentos=repo,
+            documentos=repo_mutante,
             extrator=extrator,
             validador=validador,
-            on_progresso=None,
         )
 
         resultado = gerador.gerar(
@@ -515,12 +565,7 @@ class TestFluxoPrincipal:
             docx_saida=cenario.docx_saida,
         )
 
-        assert resultado == ResultadoGeracao(
-            mapeamento=cenario.mapeamento_esperado,
-            caminho_saida=cenario.docx_saida,
-            tentativas_utilizadas=1,
-        )
-        assert len(repo.salvamentos) == 1
+        assert resultado.mapeamento == cenario.mapeamento_esperado
 
     def test_reuso_da_instancia_nao_vaza_erro_anterior_entre_execucoes(
         self,
@@ -707,6 +752,8 @@ class TestNotificacoesDeProgresso:
         gerador.gerar(cenario.docx_entrada, cenario.xlsx_entrada, cenario.docx_saida)
 
         apos_salvar = registro.notificacoes_apos("documentos.salvar_template")
+        antes_salvar = registro.notificacoes_antes_de("documentos.salvar_template")
+        assert not any(n.etapa == EtapaGeracao.GRAVACAO_TEMPLATE for n in antes_salvar)
         assert any(
             n.etapa == EtapaGeracao.GRAVACAO_TEMPLATE
             and str(cenario.docx_saida).lower() in n.mensagem.lower()
@@ -748,6 +795,37 @@ class TestNotificacoesDeProgresso:
             and "3" in n.mensagem
             for n in entre_validacao_e_retentativa
         )
+
+    def test_emite_sequencia_exata_de_etapas_com_retentativa_de_validacao(
+        self,
+        cenario: CenarioEntrada,
+    ) -> None:
+        repo, extrator, validador, registro = _criar_dependencias(
+            cenario,
+            respostas_extrator=["resposta_ruim", cenario.resposta_bruta],
+            resultados_validador=[
+                ValidacaoMapeamentoError("Coluna 'Cliente' inexistente."),
+                cenario.mapeamento_esperado,
+            ],
+        )
+        gerador = GeradorTemplates(
+            documentos=repo,
+            extrator=extrator,
+            validador=validador,
+            max_tentativas=3,
+            on_progresso=registro.registrar_progresso,
+        )
+
+        gerador.gerar(cenario.docx_entrada, cenario.xlsx_entrada, cenario.docx_saida)
+
+        assert [n.etapa for n in registro.notificacoes()] == [
+            EtapaGeracao.LEITURA_DOCX,
+            EtapaGeracao.LEITURA_PLANILHA,
+            EtapaGeracao.EXTRACAO_MAPEAMENTO,
+            EtapaGeracao.RETENTATIVA_VALIDACAO,
+            EtapaGeracao.VALIDACAO_MAPEAMENTO,
+            EtapaGeracao.GRAVACAO_TEMPLATE,
+        ]
 
     def test_nao_notifica_retentativa_ao_esgotar_ultima_tentativa(
         self,
@@ -956,6 +1034,35 @@ class TestRetentativasDeValidacao:
         assert repo.salvamentos == []
         assert registro.notificacoes_da_etapa(EtapaGeracao.RETENTATIVA_VALIDACAO) == []
 
+    def test_usa_mensagem_padrao_quando_erro_de_validacao_esta_vazio(
+        self,
+        cenario: CenarioEntrada,
+    ) -> None:
+        repo, extrator, validador, registro = _criar_dependencias(
+            cenario,
+            respostas_extrator=["resposta_ruim", cenario.resposta_bruta],
+            resultados_validador=[
+                ValidacaoMapeamentoError("   "),
+                cenario.mapeamento_esperado,
+            ],
+        )
+        gerador = GeradorTemplates(
+            documentos=repo,
+            extrator=extrator,
+            validador=validador,
+            max_tentativas=2,
+            on_progresso=registro.registrar_progresso,
+        )
+
+        gerador.gerar(cenario.docx_entrada, cenario.xlsx_entrada, cenario.docx_saida)
+
+        assert extrator.chamadas[1].erro_anterior == "Erro de validação no mapeamento."
+        notificacoes_retentativa = registro.notificacoes_da_etapa(
+            EtapaGeracao.RETENTATIVA_VALIDACAO
+        )
+        assert len(notificacoes_retentativa) == 1
+        assert "Erro de validação no mapeamento." in notificacoes_retentativa[0].mensagem
+
     def test_llm_error_durante_retentativa_de_validacao_propaga_imediatamente(
         self,
         cenario: CenarioEntrada,
@@ -1001,6 +1108,7 @@ class TestPropagacaoDeErrosSemRetentativa:
         with pytest.raises(DocumentoError, match="não encontrado"):
             gerador.gerar(cenario.docx_entrada, cenario.xlsx_entrada, cenario.docx_saida)
 
+        assert repo.leituras_docx == [cenario.docx_entrada]
         assert repo.leituras_planilha == []
         assert extrator.chamadas == []
         assert validador.chamadas == []
@@ -1024,6 +1132,7 @@ class TestPropagacaoDeErrosSemRetentativa:
             gerador.gerar(cenario.docx_entrada, cenario.xlsx_entrada, cenario.docx_saida)
 
         assert repo.leituras_docx == [cenario.docx_entrada]
+        assert repo.leituras_planilha == [cenario.xlsx_entrada]
         assert extrator.chamadas == []
         assert validador.chamadas == []
         assert repo.salvamentos == []
@@ -1070,3 +1179,4 @@ class TestPropagacaoDeErrosSemRetentativa:
 
         assert len(extrator.chamadas) == 1
         assert len(validador.chamadas) == 1
+        assert len(repo.salvamentos) == 1

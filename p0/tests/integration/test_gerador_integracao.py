@@ -1,7 +1,9 @@
 """Testes de integração offline do fluxo completo (GeradorTemplates + prompts + validador + documentos)."""
 
 from dataclasses import dataclass, field
+import inspect
 from pathlib import Path
+from typing import get_protocol_members
 
 import openpyxl
 import pytest
@@ -58,6 +60,69 @@ class NotificacaoProgresso:
 
     etapa: EtapaGeracao
     mensagem: str
+
+
+@dataclass(frozen=True)
+class ArquivosCenario:
+    """Caminhos de entrada e saída preparados em tmp_path para um cenário integrado."""
+
+    docx_entrada: Path
+    xlsx_entrada: Path
+    docx_saida: Path
+
+
+@pytest.fixture
+def cenario(tmp_path: Path) -> ArquivosCenario:
+    docx_entrada = criar_arquivo_docx(
+        tmp_path / "recibo_base.docx",
+        ["Recebemos de Luciana Prado a quantia de 320 reais referente a Consultoria."],
+    )
+    xlsx_entrada = criar_arquivo_xlsx(
+        tmp_path / "recibos.xlsx",
+        colunas=["Pagador", "Quantia", "Servico"],
+        linhas=[
+            ["André Teixeira", 750, "Treinamento"],
+        ],
+    )
+    return ArquivosCenario(
+        docx_entrada=docx_entrada,
+        xlsx_entrada=xlsx_entrada,
+        docx_saida=tmp_path / "template_recibo.docx",
+    )
+
+
+def _extrair_parametros(
+    funcao: object,
+    *,
+    ignorar_self: bool = False,
+) -> list[tuple[str, inspect._ParameterKind, object]]:
+    """Extrai (nome, tipo_passagem, valor_padrao) dos parâmetros de um método."""
+    parametros = list(inspect.signature(funcao).parameters.values())
+    if ignorar_self:
+        parametros = parametros[1:]
+
+    assinatura: list[tuple[str, inspect._ParameterKind, object]] = []
+    for parametro in parametros:
+        assinatura.append((parametro.name, parametro.kind, parametro.default))
+    return assinatura
+
+
+def _assert_assinaturas_compativeis(
+    implementacao: object,
+    protocolo: type,
+) -> None:
+    """Valida que os métodos concretos têm os mesmos parâmetros, kinds e defaults do Protocol."""
+    for nome_metodo in sorted(get_protocol_members(protocolo)):
+        membro_protocolo = getattr(protocolo, nome_metodo)
+        if not callable(membro_protocolo):
+            continue
+
+        params_protocolo = _extrair_parametros(membro_protocolo, ignorar_self=True)
+        params_impl = _extrair_parametros(getattr(implementacao, nome_metodo))
+        assert params_impl == params_protocolo, (
+            f"Assinatura incompatível em {type(implementacao).__name__}.{nome_metodo}: "
+            f"esperado {params_protocolo}, obtido {params_impl}"
+        )
 
 
 def criar_arquivo_docx(caminho: Path, paragrafos: list[str]) -> Path:
@@ -117,11 +182,19 @@ def criar_gerador_integrado(
 class TestContratosColaboradoresReais:
     def test_colaboradores_concretos_satisfazem_protocolos_do_nucleo(self) -> None:
         llm_client = FakeLLMClient(respostas=[])
+        repositorio = RepositorioDocumentosLocal()
+        extrator = ExtratorMapeamentoLLM(llm_client=llm_client)
+        validador = ValidadorMapeamentoJSON()
 
         assert isinstance(llm_client, LLMClient)
-        assert isinstance(RepositorioDocumentosLocal(), RepositorioDocumentos)
-        assert isinstance(ExtratorMapeamentoLLM(llm_client=llm_client), ExtratorMapeamento)
-        assert isinstance(ValidadorMapeamentoJSON(), ValidadorMapeamento)
+        assert isinstance(repositorio, RepositorioDocumentos)
+        assert isinstance(extrator, ExtratorMapeamento)
+        assert isinstance(validador, ValidadorMapeamento)
+
+        _assert_assinaturas_compativeis(llm_client, LLMClient)
+        _assert_assinaturas_compativeis(repositorio, RepositorioDocumentos)
+        _assert_assinaturas_compativeis(extrator, ExtratorMapeamento)
+        _assert_assinaturas_compativeis(validador, ValidadorMapeamento)
 
 
 @pytest.mark.xfail(reason="Falta implementar", strict=True)
@@ -209,20 +282,8 @@ class TestFluxoIntegradoComArquivosReais:
 
     def test_inclui_system_prompt_texto_colunas_e_amostras_reais_no_prompt(
         self,
-        tmp_path: Path,
+        cenario: ArquivosCenario,
     ) -> None:
-        docx_entrada = criar_arquivo_docx(
-            tmp_path / "recibo_base.docx",
-            ["Recebemos de Luciana Prado a quantia de 320 reais referente a Consultoria."],
-        )
-        xlsx_entrada = criar_arquivo_xlsx(
-            tmp_path / "recibos.xlsx",
-            colunas=["Pagador", "Quantia", "Servico"],
-            linhas=[
-                ["André Teixeira", 750, "Treinamento"],
-            ],
-        )
-        docx_saida = tmp_path / "template_recibo.docx"
         llm_client = FakeLLMClient(
             respostas=[
                 '{"Luciana Prado": "Pagador", "320": "Quantia", "Consultoria": "Servico"}'
@@ -230,34 +291,29 @@ class TestFluxoIntegradoComArquivosReais:
         )
         gerador = criar_gerador_integrado(llm_client)
 
-        gerador.gerar(docx_entrada, xlsx_entrada, docx_saida)
+        gerador.gerar(
+            cenario.docx_entrada,
+            cenario.xlsx_entrada,
+            cenario.docx_saida,
+        )
 
         assert len(llm_client.chamadas) == 1
         chamada = llm_client.chamadas[0]
         assert chamada.system_prompt.strip() != ""
         assert "Luciana Prado" in chamada.user_prompt
+        assert "320" in chamada.user_prompt
+        assert "Consultoria" in chamada.user_prompt
         assert "Pagador" in chamada.user_prompt
         assert "Quantia" in chamada.user_prompt
         assert "Servico" in chamada.user_prompt
         assert "André Teixeira" in chamada.user_prompt
+        assert "750" in chamada.user_prompt
         assert "Treinamento" in chamada.user_prompt
 
     def test_emite_todas_as_etapas_de_progresso_no_fluxo_integrado(
         self,
-        tmp_path: Path,
+        cenario: ArquivosCenario,
     ) -> None:
-        docx_entrada = criar_arquivo_docx(
-            tmp_path / "recibo_base.docx",
-            ["Recebemos de Luciana Prado a quantia de 320 reais referente a Consultoria."],
-        )
-        xlsx_entrada = criar_arquivo_xlsx(
-            tmp_path / "recibos.xlsx",
-            colunas=["Pagador", "Quantia", "Servico"],
-            linhas=[
-                ["André Teixeira", 750, "Treinamento"],
-            ],
-        )
-        docx_saida = tmp_path / "template_recibo.docx"
         notificacoes: list[NotificacaoProgresso] = []
         llm_client = FakeLLMClient(
             respostas=[
@@ -269,7 +325,11 @@ class TestFluxoIntegradoComArquivosReais:
             on_progresso=lambda etapa, msg: notificacoes.append(NotificacaoProgresso(etapa, msg)),
         )
 
-        gerador.gerar(docx_entrada, xlsx_entrada, docx_saida)
+        gerador.gerar(
+            cenario.docx_entrada,
+            cenario.xlsx_entrada,
+            cenario.docx_saida,
+        )
 
         assert [n.etapa for n in notificacoes] == [
             EtapaGeracao.LEITURA_DOCX,
@@ -312,6 +372,7 @@ class TestRetentativaIntegradaDeValidacao:
         resultado = gerador.gerar(docx_entrada, xlsx_entrada, docx_saida)
 
         assert len(llm_client.chamadas) == 2
+        assert "Nome_Participante" not in llm_client.chamadas[0].user_prompt
         assert "Nome_Participante" in llm_client.chamadas[1].user_prompt
         assert resultado.tentativas_utilizadas == 2
         assert any(n.etapa == EtapaGeracao.RETENTATIVA_VALIDACAO for n in notificacoes)
