@@ -438,7 +438,6 @@ class TestPropagacaoDeLLMErrorIntegrado:
         assert not docx_saida.exists()
 
 
-@pytest.mark.xfail(reason="Falta implementar", strict=True)
 class TestValidacaoDeEntradaRealNoDisco:
     def test_rejeita_arquivo_docx_inexistente_sem_chamar_llm(
         self,
