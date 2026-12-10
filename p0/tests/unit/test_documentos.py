@@ -6,8 +6,11 @@ from typing import Any, get_protocol_members
 
 import pytest
 
-import gerador_templates.infra.documentos as modulo_documentos
-from gerador_templates.infra.documentos import RepositorioDocumentosLocal
+from gerador_templates.infra.documentos import (
+    RepositorioDocumentosLocal,
+    substituir_trechos_texto,
+    validar_colunas,
+)
 from gerador_templates.nucleo.contratos import RepositorioDocumentos
 from gerador_templates.nucleo.erros import DocumentoError, GeradorTemplatesError
 
@@ -61,24 +64,22 @@ class TestContratoEConfiguracao:
 
 class TestValidacaoColunas:
     def test_aceita_identificadores_validos_e_remove_espacos_nas_extremidades(self) -> None:
-        colunas = modulo_documentos.validar_colunas(
-            [" Nome_Aluno ", "\tDisciplina_2\n", "_Codigo"]
-        )
+        colunas = validar_colunas([" Nome_Aluno ", "\tDisciplina_2\n", "_Codigo"])
         assert colunas == ("Nome_Aluno", "Disciplina_2", "_Codigo")
 
     def test_rejeita_lista_de_colunas_vazia(self) -> None:
         with pytest.raises(DocumentoError):
-            modulo_documentos.validar_colunas([])
+            validar_colunas([])
 
     @pytest.mark.parametrize("cabecalho_vazio", [None, "", "   ", "\t\n"])
     def test_rejeita_cabecalho_com_celula_vazia(self, cabecalho_vazio: object) -> None:
         with pytest.raises(DocumentoError):
-            modulo_documentos.validar_colunas(["Nome_Aluno", cabecalho_vazio, "Disciplina"])
+            validar_colunas(["Nome_Aluno", cabecalho_vazio, "Disciplina"])
 
     @pytest.mark.parametrize("valor_nao_texto", [123, 4.5, True, False])
     def test_rejeita_cabecalho_com_valor_nao_textual(self, valor_nao_texto: object) -> None:
         with pytest.raises(DocumentoError):
-            modulo_documentos.validar_colunas([valor_nao_texto, "Disciplina"])
+            validar_colunas([valor_nao_texto, "Disciplina"])
 
     @pytest.mark.parametrize(
         "coluna_invalida",
@@ -86,11 +87,11 @@ class TestValidacaoColunas:
     )
     def test_rejeita_coluna_com_espacos_internos(self, coluna_invalida: str) -> None:
         with pytest.raises(DocumentoError):
-            modulo_documentos.validar_colunas([coluna_invalida, "Disciplina"])
+            validar_colunas([coluna_invalida, "Disciplina"])
 
     def test_rejeita_colunas_duplicadas_inclusive_apos_strip(self) -> None:
         with pytest.raises(DocumentoError):
-            modulo_documentos.validar_colunas(["Aluno", " Aluno "])
+            validar_colunas(["Aluno", " Aluno "])
 
     @pytest.mark.parametrize(
         "identificador_invalido",
@@ -101,7 +102,7 @@ class TestValidacaoColunas:
         identificador_invalido: str,
     ) -> None:
         with pytest.raises(DocumentoError):
-            modulo_documentos.validar_colunas([identificador_invalido, "Disciplina"])
+            validar_colunas([identificador_invalido, "Disciplina"])
 
     @pytest.mark.parametrize(
         "palavra_reservada",
@@ -112,13 +113,13 @@ class TestValidacaoColunas:
         palavra_reservada: str,
     ) -> None:
         with pytest.raises(DocumentoError):
-            modulo_documentos.validar_colunas([palavra_reservada, "Disciplina"])
+            validar_colunas([palavra_reservada, "Disciplina"])
 
 
 class TestSubstituicaoTextoPura:
     def test_substitui_campos_basicos(self) -> None:
         texto = "Prezada Maria Silva, o aluno João Silva teve 5 faltas."
-        resultado = modulo_documentos.substituir_trechos_texto(
+        resultado = substituir_trechos_texto(
             texto,
             {
                 "Maria Silva": "Nome_Responsavel",
@@ -131,7 +132,7 @@ class TestSubstituicaoTextoPura:
         )
 
     def test_ordena_por_comprimento_decrescente_para_trechos_sobrepostos(self) -> None:
-        resultado = modulo_documentos.substituir_trechos_texto(
+        resultado = substituir_trechos_texto(
             "Prezada Maria Silva, assinatura de Silva.",
             {
                 "Silva": "Sobrenome",
@@ -141,7 +142,7 @@ class TestSubstituicaoTextoPura:
         assert resultado == "Prezada {{ Nome_Completo }}, assinatura de {{ Sobrenome }}."
 
     def test_respeita_fronteiras_de_palavra_evitando_substituicao_parcial(self) -> None:
-        resultado = modulo_documentos.substituir_trechos_texto(
+        resultado = substituir_trechos_texto(
             "Cota 5 do bloco 15 e lote 50. Ana comeu banana como analista; Ana confirmou.",
             {"5": "Cota", "Ana": "Nome"},
         )
@@ -153,7 +154,7 @@ class TestSubstituicaoTextoPura:
     def test_substitui_trechos_com_moeda_data_percentual_acentos_e_metacaracteres_regex(
         self,
     ) -> None:
-        resultado = modulo_documentos.substituir_trechos_texto(
+        resultado = substituir_trechos_texto(
             (
                 "Valor R$ 1.250,00 (líquido) com 5% até 10/08/2026 "
                 "na turma C++ [A+B] para João/Maria."
@@ -174,22 +175,32 @@ class TestSubstituicaoTextoPura:
         )
 
     def test_substituicao_em_passagem_unica_sem_cascata(self) -> None:
-        resultado = modulo_documentos.substituir_trechos_texto(
+        resultado = substituir_trechos_texto(
             "Olá Maria, veja o Nome abaixo.",
             {"Maria": "Nome", "Nome": "Titulo"},
         )
         assert resultado == "Olá {{ Nome }}, veja o {{ Titulo }} abaixo."
 
     def test_substitui_multiplas_ocorrencias_e_preserva_texto_sem_correspondencia(self) -> None:
-        resultado = modulo_documentos.substituir_trechos_texto(
+        resultado = substituir_trechos_texto(
             "Aluno João Silva compareceu; João Silva assinou.",
             {"João Silva": "Aluno", "Ausente": "Outro"},
         )
         assert resultado == "Aluno {{ Aluno }} compareceu; {{ Aluno }} assinou."
 
+    def test_substituicao_e_sensivel_a_maiusculas_e_minusculas(self) -> None:
+        resultado = substituir_trechos_texto(
+            "Prezada maria silva, Maria Silva confirmou.",
+            {"Maria Silva": "Nome_Responsavel"},
+        )
+        assert resultado == "Prezada maria silva, {{ Nome_Responsavel }} confirmou."
+
+    def test_preserva_texto_vazio(self) -> None:
+        assert substituir_trechos_texto("", {"João": "Aluno"}) == ""
+
     def test_rejeita_mapeamento_vazio(self) -> None:
         with pytest.raises(DocumentoError):
-            modulo_documentos.substituir_trechos_texto("Texto qualquer", {})
+            substituir_trechos_texto("Texto qualquer", {})
 
     @pytest.mark.parametrize("trecho_invalido", ["", "   "])
     def test_rejeita_trecho_vazio_ou_em_branco_no_mapeamento(
@@ -197,21 +208,35 @@ class TestSubstituicaoTextoPura:
         trecho_invalido: str,
     ) -> None:
         with pytest.raises(DocumentoError):
-            modulo_documentos.substituir_trechos_texto(
-                "Texto qualquer",
-                {trecho_invalido: "Coluna"},
-            )
+            substituir_trechos_texto("Texto qualquer", {trecho_invalido: "Coluna"})
+
+    @pytest.mark.parametrize("trecho_nao_texto", [123, None, True])
+    def test_rejeita_trecho_nao_textual_no_mapeamento(
+        self,
+        trecho_nao_texto: Any,
+    ) -> None:
+        with pytest.raises(DocumentoError):
+            substituir_trechos_texto("Texto 123", {trecho_nao_texto: "Coluna"})
 
     @pytest.mark.parametrize("coluna_invalida", ["", "Nome Coluna", "1Coluna", "class"])
     def test_rejeita_coluna_invalida_no_mapeamento(self, coluna_invalida: str) -> None:
         with pytest.raises(DocumentoError):
-            modulo_documentos.substituir_trechos_texto(
-                "Texto com João",
-                {"João": coluna_invalida},
-            )
+            substituir_trechos_texto("Texto com João", {"João": coluna_invalida})
+
+    @pytest.mark.parametrize("coluna_invalida", ["", "   ", 123, None])
+    def test_coluna_invalida_no_mapeamento_levanta_erro_com_descricao_generica(
+        self,
+        coluna_invalida: Any,
+    ) -> None:
+        with pytest.raises(DocumentoError) as exc_info:
+            substituir_trechos_texto("Texto com João", {"João": coluna_invalida})
+
+        mensagem = str(exc_info.value).lower()
+        assert "coluna" in mensagem
+        assert "planilha" not in mensagem
 
     def test_normaliza_espacos_nas_bordas_da_coluna_no_mapeamento(self) -> None:
-        resultado = modulo_documentos.substituir_trechos_texto(
+        resultado = substituir_trechos_texto(
             "Prezado João.",
             {"João": " Nome_Aluno\t"},
         )
