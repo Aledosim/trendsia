@@ -22,6 +22,7 @@ from gerador_templates.nucleo.contratos import DadosPlanilha
 from gerador_templates.nucleo.erros import DocumentoError
 
 _PALAVRAS_RESERVADAS_JINJA = frozenset({"true", "false", "none", "self"})
+_REGEX_CARACTERE_PALAVRA = re.compile(r"\w")
 _ERROS_LEITURA_DOCX = (
     PackageNotFoundError,
     BadZipFile,
@@ -61,10 +62,10 @@ def _validar_max_amostras(valor: object) -> int:
 
 def _validar_nome_coluna(valor: object) -> str:
     if not isinstance(valor, str):
-        raise DocumentoError("O cabeçalho da planilha deve conter apenas textos válidos.")
+        raise DocumentoError("Nome de coluna deve ser um texto válido.")
     nome = valor.strip()
     if not nome:
-        raise DocumentoError("O cabeçalho da planilha não pode conter colunas vazias.")
+        raise DocumentoError("Nome de coluna não pode ser vazio.")
     if any(caractere.isspace() for caractere in nome):
         raise DocumentoError(f"Nome de coluna inválido (contém espaços): '{nome}'.")
     if not nome.isidentifier() or keyword.iskeyword(nome) or nome in _PALAVRAS_RESERVADAS_JINJA:
@@ -89,7 +90,11 @@ def validar_colunas(colunas_brutas: Iterable[object]) -> tuple[str, ...]:
 
 
 def _eh_caractere_palavra(caractere: str) -> bool:
-    return caractere.isalnum() or caractere == "_"
+    return bool(_REGEX_CARACTERE_PALAVRA.fullmatch(caractere))
+
+
+def _formatar_placeholder(coluna: str) -> str:
+    return "{{ " + coluna + " }}"
 
 
 def _compilar_regex_e_normalizar_mapeamento(
@@ -99,13 +104,14 @@ def _compilar_regex_e_normalizar_mapeamento(
     if not mapeamento:
         raise DocumentoError("O mapeamento de substituição não pode ser vazio.")
 
-    partes: list[str] = []
     mapeamento_normalizado: dict[str, str] = {}
-    for trecho in sorted(mapeamento.keys(), key=len, reverse=True):
+    for trecho, coluna_bruta in mapeamento.items():
         if not isinstance(trecho, str) or not trecho.strip():
-            raise DocumentoError("O mapeamento não pode conter trechos vazios.")
-        mapeamento_normalizado[trecho] = _validar_nome_coluna(mapeamento[trecho])
+            raise DocumentoError("O mapeamento não pode conter trechos vazios ou não textuais.")
+        mapeamento_normalizado[trecho] = _validar_nome_coluna(coluna_bruta)
 
+    partes: list[str] = []
+    for trecho in sorted(mapeamento_normalizado.keys(), key=len, reverse=True):
         # (?<!\w) (lookbehind negativo): exige que o caractere logo antes não seja
         # letra, número ou _ (evitando pegar o "5" de "15" ou "Ana" de "Banana").
         # (?!\w) (lookahead negativo): exige que o caractere logo depois também não
@@ -130,7 +136,7 @@ def substituir_trechos_texto(texto: str, mapeamento: Mapping[str, str]) -> str:
     """Substitui trechos exatos no texto por placeholders {{ Coluna }} em passagem única."""
     padrao, mapeamento_normalizado = _compilar_regex_e_normalizar_mapeamento(mapeamento)
     return padrao.sub(
-        lambda match: f"{{{{ {mapeamento_normalizado[match.group(0)]} }}}}",
+        lambda match: _formatar_placeholder(mapeamento_normalizado[match.group(0)]),
         texto,
     )
 
@@ -196,7 +202,7 @@ def _substituir_em_paragrafo(
     # para que a alteração de comprimento em um match não desloque os índices dos
     # matches anteriores que ainda faltam substituir.
     for match in reversed(matches):
-        placeholder = f"{{{{ {mapeamento[match.group(0)]} }}}}"
+        placeholder = _formatar_placeholder(mapeamento[match.group(0)])
 
         # Encontra a faixa onde começa e onde termina o trecho encontrado pela regex
         # (`match.end() - 1` aponta para o último caractere incluído no match).
@@ -262,14 +268,9 @@ class RepositorioDocumentosLocal:
 
     def ler_planilha(self, caminho: Path) -> DadosPlanilha:
         _validar_arquivo_legivel(caminho, "planilha .xlsx")
+        workbook: openpyxl.Workbook | None = None
         try:
             workbook = openpyxl.load_workbook(caminho, data_only=True, read_only=True)
-        except _ERROS_LEITURA_XLSX as exc:
-            raise DocumentoError(
-                f"Não foi possível ler a planilha .xlsx '{caminho}': {exc}"
-            ) from exc
-
-        try:
             planilha = workbook.active
             if planilha is None:
                 raise DocumentoError(f"A planilha não possui aba ativa: {caminho}")
@@ -317,7 +318,8 @@ class RepositorioDocumentosLocal:
                 f"Não foi possível ler a planilha .xlsx '{caminho}': {exc}"
             ) from exc
         finally:
-            workbook.close()
+            if workbook is not None:
+                workbook.close()
 
     def salvar_template(
         self,
