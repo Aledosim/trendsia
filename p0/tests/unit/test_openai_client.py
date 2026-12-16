@@ -1,17 +1,30 @@
 """Testes unitários do contrato LLMClient e validações de OpenAILLMClient."""
 
-from typing import Any
+import inspect
+from typing import Any, get_protocol_members
 
 import pytest
 
 from gerador_templates.infra.openai_client import OpenAILLMClient
 from gerador_templates.nucleo.contratos import LLMClient
+from gerador_templates.nucleo.erros import GeradorTemplatesError, LLMError
 
 _PARAMETROS_PADRAO: dict[str, Any] = {
     "base_url": "http://localhost:11434/v1",
     "api_key": "chave-teste",
     "model": "qwen3.5:9b-q4_K_M",
 }
+
+
+def _extrair_assinatura(
+    funcao: Any,
+    *,
+    ignorar_self: bool = False,
+) -> list[tuple[str, inspect._ParameterKind, object]]:
+    parametros = list(inspect.signature(funcao).parameters.values())
+    if ignorar_self:
+        parametros = parametros[1:]
+    return [(param.name, param.kind, param.default) for param in parametros]
 
 
 class FakeLLMClient:
@@ -22,10 +35,25 @@ class FakeLLMClient:
 
 
 class TestContratoLLMClient:
+    def test_llm_error_herda_de_gerador_templates_error(self) -> None:
+        assert issubclass(LLMError, GeradorTemplatesError)
+
     def test_fake_satisfaz_protocolo_llm_client(self) -> None:
         fake = FakeLLMClient()
         assert isinstance(fake, LLMClient)
         assert fake.completar("sys", "usr") == "sys|usr"
+
+    def test_openai_client_satisfaz_protocolo_e_assinaturas(self) -> None:
+        client = OpenAILLMClient(**_PARAMETROS_PADRAO)
+        assert isinstance(client, LLMClient)
+
+        for nome_metodo in sorted(get_protocol_members(LLMClient)):
+            membro_protocolo = getattr(LLMClient, nome_metodo)
+            if not callable(membro_protocolo):
+                continue
+            params_protocolo = _extrair_assinatura(membro_protocolo, ignorar_self=True)
+            params_impl = _extrair_assinatura(getattr(client, nome_metodo))
+            assert params_impl == params_protocolo
 
 
 class TestConfiguracaoPadrao:
@@ -70,17 +98,20 @@ class TestValidacaoParametros:
         with pytest.raises(ValueError, match="max_tentativas"):
             OpenAILLMClient(**_PARAMETROS_PADRAO, max_tentativas=max_tentativas)
 
-    @pytest.mark.parametrize("max_tentativas", [1.5, "3", True, None])
+    @pytest.mark.parametrize("max_tentativas", [1.5, "3", True, False, None])
     def test_rejeita_max_tentativas_tipo_invalido(self, max_tentativas: Any) -> None:
         with pytest.raises(TypeError, match="max_tentativas"):
             OpenAILLMClient(**_PARAMETROS_PADRAO, max_tentativas=max_tentativas)
 
-    @pytest.mark.parametrize("timeout", [0, -5.0])
+    @pytest.mark.parametrize(
+        "timeout",
+        [0, -5.0, float("nan"), float("inf"), float("-inf")],
+    )
     def test_rejeita_timeout_valor_invalido(self, timeout: float) -> None:
         with pytest.raises(ValueError, match="timeout"):
             OpenAILLMClient(**_PARAMETROS_PADRAO, timeout=timeout)
 
-    @pytest.mark.parametrize("timeout", ["10", True, None])
+    @pytest.mark.parametrize("timeout", ["10", True, False, None])
     def test_rejeita_timeout_tipo_invalido(self, timeout: Any) -> None:
         with pytest.raises(TypeError, match="timeout"):
             OpenAILLMClient(**_PARAMETROS_PADRAO, timeout=timeout)
@@ -90,7 +121,7 @@ class TestValidacaoParametros:
         with pytest.raises(ValueError, match="espera_entre_tentativas"):
             OpenAILLMClient(**_PARAMETROS_PADRAO, espera_entre_tentativas=espera)
 
-    @pytest.mark.parametrize("espera", ["1.0", False, None])
+    @pytest.mark.parametrize("espera", ["1.0", True, False, None])
     def test_rejeita_espera_entre_tentativas_tipo_invalido(self, espera: Any) -> None:
         with pytest.raises(TypeError, match="espera_entre_tentativas"):
             OpenAILLMClient(**_PARAMETROS_PADRAO, espera_entre_tentativas=espera)
@@ -100,7 +131,7 @@ class TestValidacaoParametros:
         with pytest.raises(ValueError, match="temperature"):
             OpenAILLMClient(**_PARAMETROS_PADRAO, temperature=temperature)
 
-    @pytest.mark.parametrize("temperature", ["0.0", True, None])
+    @pytest.mark.parametrize("temperature", ["0.0", True, False, None])
     def test_rejeita_temperature_tipo_invalido(self, temperature: Any) -> None:
         with pytest.raises(TypeError, match="temperature"):
             OpenAILLMClient(**_PARAMETROS_PADRAO, temperature=temperature)
