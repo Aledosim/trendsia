@@ -81,11 +81,14 @@ def test_happy_path(
         cwd=PROJECT_DIR,
         capture_output=True,
         text=True,
+        timeout=600,
     )
 
     # 3. O programa finaliza a execução com sucesso (critérios de tempo de
     # resposta serão tratados em outra iteração).
-    assert resultado.returncode == 0, f"O programa falhou. Erro: {resultado.stderr}"
+    assert resultado.returncode == 0, (
+        f"O programa falhou.\nSTDOUT:\n{resultado.stdout}\nSTDERR:\n{resultado.stderr}"
+    )
 
     # 4. Durante e ao final da execução, o programa exibe no terminal as
     # informações necessárias para Ana acompanhar o andamento e confiar no resultado:
@@ -94,7 +97,10 @@ def test_happy_path(
     # - resumo dos campos mapeados entre o texto do bilhete e as colunas da planilha;
     # - mensagem de conclusão com sucesso indicando o caminho onde o arquivo foi salvo.
     planilha = openpyxl.load_workbook(xlsx_entrada, data_only=True)
-    linhas = list(planilha.active.iter_rows(values_only=True))  # type: ignore[union-attr]
+    try:
+        linhas = list(planilha.active.iter_rows(values_only=True))  # type: ignore[union-attr]
+    finally:
+        planilha.close()
     colunas = [str(col) for col in linhas[0]]
     contexto = dict(zip(colunas, linhas[1], strict=True))
 
