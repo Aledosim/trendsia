@@ -182,6 +182,24 @@ def test_recusa_iniciar_sem_proxy_api_key() -> None:
     assert "PROXY_API_KEY" in (res.stdout + res.stderr)
 
 
+@pytest.mark.parametrize(
+    "chave_invalida",
+    [
+        "sk-proxy com-espaco",
+        'sk-proxy-"aspas"',
+        r"sk-proxy-\barra",
+    ],
+)
+def test_recusa_iniciar_com_proxy_api_key_invalida(chave_invalida: str) -> None:
+    res = subprocess.run(
+        ["docker", "run", "--rm", "-e", f"PROXY_API_KEY={chave_invalida}", IMAGE_NAME],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode != 0
+    assert "PROXY_API_KEY" in (res.stdout + res.stderr)
+
+
 def test_health_sem_autenticacao(proxy_env: ProxyEnv) -> None:
     status, body = proxy_env.request("GET", "/health")
     assert status == 200
@@ -195,8 +213,9 @@ def test_rejeita_sem_token(proxy_env: ProxyEnv) -> None:
 
 
 def test_rejeita_token_invalido(proxy_env: ProxyEnv) -> None:
-    status, _ = proxy_env.request("GET", "/v1/models", token="token-invalido")
+    status, body = proxy_env.request("GET", "/v1/models", token="token-invalido")
     assert status == 401
+    assert json.loads(body)["error"]["type"] == "authentication_error"
 
 
 def test_proxy_models_via_https_autoassinado(proxy_env: ProxyEnv) -> None:
@@ -242,6 +261,9 @@ def test_rota_desconhecida_retorna_404(proxy_env: ProxyEnv, path: str) -> None:
 
 
 def test_logs_persistentes_json_sem_vazar_segredo(proxy_env: ProxyEnv) -> None:
+    status, _ = proxy_env.request("GET", "/v1/models", token=proxy_env.secret)
+    assert status == 200
+
     access_log = proxy_env.log_dir / "access.log"
     error_log = proxy_env.log_dir / "error.log"
 
@@ -257,7 +279,14 @@ def test_logs_persistentes_json_sem_vazar_segredo(proxy_env: ProxyEnv) -> None:
     )
     assert proxy_env.secret not in (container_logs.stdout + container_logs.stderr)
 
-    for line in access_text.splitlines():
-        entry = json.loads(line)
+    linhas = access_text.splitlines()
+    assert linhas
+    entradas = [json.loads(line) for line in linhas]
+    for entry in entradas:
         for key in ("time", "method", "uri", "status", "request_time"):
             assert key in entry
+
+    assert any(
+        entry["method"] == "GET" and entry["uri"] == "/v1/models" and entry["status"] == 200
+        for entry in entradas
+    )
