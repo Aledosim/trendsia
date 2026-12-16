@@ -186,6 +186,16 @@ _PARAMETROS_PADRAO: dict[str, Any] = {
 }
 
 
+_VARIAVEIS_PROXY = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
+
+
+@pytest.fixture(autouse=True)
+def ambiente_sem_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+    for variavel in _VARIAVEIS_PROXY:
+        monkeypatch.delenv(variavel, raising=False)
+        monkeypatch.delenv(variavel.lower(), raising=False)
+
+
 @pytest.fixture
 def servidor_http() -> Iterator[ServidorMockLLM]:
     servidor, estado = _criar_servidor()
@@ -509,9 +519,11 @@ class TestRetentativasExplicitas:
             base_url=servidor_http.base_url,
         )
 
-        with pytest.raises(LLMError):
+        with pytest.raises(LLMError) as exc_info:
             client.completar("sys", "usr")
 
+        assert len(servidor_http.requisicoes) == 2
+        assert "503" in str(exc_info.value)
         mock_sleep.assert_called_once_with(2.0)
 
     def test_nao_chama_sleep_quando_espera_zero(
@@ -527,9 +539,33 @@ class TestRetentativasExplicitas:
             base_url=servidor_http.base_url,
         )
 
-        with pytest.raises(LLMError):
+        with pytest.raises(LLMError) as exc_info:
             client.completar("sys", "usr")
 
+        assert len(servidor_http.requisicoes) == 2
+        assert "503" in str(exc_info.value)
+        mock_sleep.assert_not_called()
+
+    def test_nao_retenta_erro_transitorio_quando_max_tentativas_e_um(
+        self,
+        servidor_http: ServidorMockLLM,
+        mocker: MockerFixture,
+    ) -> None:
+        mock_sleep = mocker.patch("gerador_templates.infra.openai_client.time.sleep")
+        servidor_http.enfileirar_erro(503, "Indisponível")
+        on_retentativa = mocker.Mock()
+        client = OpenAILLMClient(
+            **(_PARAMETROS_PADRAO | {"max_tentativas": 1, "espera_entre_tentativas": 2.0}),
+            base_url=servidor_http.base_url,
+            on_retentativa=on_retentativa,
+        )
+
+        with pytest.raises(LLMError) as exc_info:
+            client.completar("sys", "usr")
+
+        assert len(servidor_http.requisicoes) == 1
+        assert "503" in str(exc_info.value)
+        on_retentativa.assert_not_called()
         mock_sleep.assert_not_called()
 
 
@@ -590,6 +626,7 @@ class TestSSL:
         )
 
         assert client.completar("sys", "ping") == "pong"
+        assert len(servidor_https_autoassinado.requisicoes) == 1
 
     def test_https_autoassinado_rejeitado_sem_retentar_quando_verify_ssl_true(
         self,
