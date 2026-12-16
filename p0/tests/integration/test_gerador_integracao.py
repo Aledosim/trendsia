@@ -1,14 +1,9 @@
 """Testes de integração offline do fluxo completo (GeradorTemplates + prompts + validador + documentos)."""
 
 from dataclasses import dataclass, field
-import inspect
 from pathlib import Path
-from typing import get_protocol_members
 
-import openpyxl
 import pytest
-from docx import Document
-from docxtpl import DocxTemplate
 
 from gerador_templates.infra.documentos import RepositorioDocumentosLocal
 from gerador_templates.nucleo.contratos import (
@@ -27,6 +22,13 @@ from gerador_templates.nucleo.erros import (
 from gerador_templates.nucleo.gerador import GeradorTemplates
 from gerador_templates.nucleo.prompts import ExtratorMapeamentoLLM
 from gerador_templates.nucleo.validador import ValidadorMapeamentoJSON
+from tests.helpers import (
+    assert_satisfaz_protocolo,
+    criar_docx,
+    criar_xlsx,
+    ler_paragrafos_docx,
+    renderizar_docxtpl,
+)
 
 
 @dataclass(frozen=True)
@@ -73,14 +75,14 @@ class ArquivosCenario:
 
 @pytest.fixture
 def cenario(tmp_path: Path) -> ArquivosCenario:
-    docx_entrada = criar_arquivo_docx(
+    docx_entrada = criar_docx(
         tmp_path / "recibo_base.docx",
         ["Recebemos de Luciana Prado a quantia de 320 reais referente a Consultoria."],
     )
-    xlsx_entrada = criar_arquivo_xlsx(
+    xlsx_entrada = criar_xlsx(
         tmp_path / "recibos.xlsx",
-        colunas=["Pagador", "Quantia", "Servico"],
-        linhas=[
+        [
+            ["Pagador", "Quantia", "Servico"],
             ["André Teixeira", 750, "Treinamento"],
         ],
     )
@@ -89,79 +91,6 @@ def cenario(tmp_path: Path) -> ArquivosCenario:
         xlsx_entrada=xlsx_entrada,
         docx_saida=tmp_path / "template_recibo.docx",
     )
-
-
-def _extrair_parametros(
-    funcao: object,
-    *,
-    ignorar_self: bool = False,
-) -> list[tuple[str, inspect._ParameterKind, object]]:
-    """Extrai (nome, tipo_passagem, valor_padrao) dos parâmetros de um método."""
-    parametros = list(inspect.signature(funcao).parameters.values())
-    if ignorar_self:
-        parametros = parametros[1:]
-
-    assinatura: list[tuple[str, inspect._ParameterKind, object]] = []
-    for parametro in parametros:
-        assinatura.append((parametro.name, parametro.kind, parametro.default))
-    return assinatura
-
-
-def _assert_assinaturas_compativeis(
-    implementacao: object,
-    protocolo: type,
-) -> None:
-    """Valida que os métodos concretos têm os mesmos parâmetros, kinds e defaults do Protocol."""
-    for nome_metodo in sorted(get_protocol_members(protocolo)):
-        membro_protocolo = getattr(protocolo, nome_metodo)
-        if not callable(membro_protocolo):
-            continue
-
-        params_protocolo = _extrair_parametros(membro_protocolo, ignorar_self=True)
-        params_impl = _extrair_parametros(getattr(implementacao, nome_metodo))
-        assert params_impl == params_protocolo, (
-            f"Assinatura incompatível em {type(implementacao).__name__}.{nome_metodo}: "
-            f"esperado {params_protocolo}, obtido {params_impl}"
-        )
-
-
-def criar_arquivo_docx(caminho: Path, paragrafos: list[str]) -> Path:
-    doc = Document()
-    for texto in paragrafos:
-        doc.add_paragraph(texto)
-    doc.save(str(caminho))
-    return caminho
-
-
-def criar_arquivo_xlsx(
-    caminho: Path,
-    colunas: list[str],
-    linhas: list[list[object]],
-) -> Path:
-    workbook = openpyxl.Workbook()
-    planilha = workbook.active
-    assert planilha is not None
-    planilha.append(colunas)
-    for linha in linhas:
-        planilha.append(linha)
-    workbook.save(str(caminho))
-    return caminho
-
-
-def ler_paragrafos_docx(caminho: Path) -> list[str]:
-    doc = Document(str(caminho))
-    return [p.text for p in doc.paragraphs]
-
-
-def renderizar_template_docx(
-    caminho_template: Path,
-    contexto: dict[str, object],
-    caminho_destino: Path,
-) -> list[str]:
-    template = DocxTemplate(str(caminho_template))
-    template.render(contexto)
-    template.save(str(caminho_destino))
-    return ler_paragrafos_docx(caminho_destino)
 
 
 def criar_gerador_integrado(
@@ -186,15 +115,10 @@ class TestContratosColaboradoresReais:
         extrator = ExtratorMapeamentoLLM(llm_client=llm_client)
         validador = ValidadorMapeamentoJSON()
 
-        assert isinstance(llm_client, LLMClient)
-        assert isinstance(repositorio, RepositorioDocumentos)
-        assert isinstance(extrator, ExtratorMapeamento)
-        assert isinstance(validador, ValidadorMapeamento)
-
-        _assert_assinaturas_compativeis(llm_client, LLMClient)
-        _assert_assinaturas_compativeis(repositorio, RepositorioDocumentos)
-        _assert_assinaturas_compativeis(extrator, ExtratorMapeamento)
-        _assert_assinaturas_compativeis(validador, ValidadorMapeamento)
+        assert_satisfaz_protocolo(llm_client, LLMClient)
+        assert_satisfaz_protocolo(repositorio, RepositorioDocumentos)
+        assert_satisfaz_protocolo(extrator, ExtratorMapeamento)
+        assert_satisfaz_protocolo(validador, ValidadorMapeamento)
 
 
 @pytest.mark.xfail(reason="Falta implementar", strict=True)
@@ -207,11 +131,11 @@ class TestFluxoIntegradoComArquivosReais:
             "Prezado Roberto Martins, sua cota 5 do bloco 15 vence em 10/08/2026.",
             "Valor para pagamento: R$ 480,00.",
         ]
-        docx_entrada = criar_arquivo_docx(tmp_path / "aviso_condominio.docx", paragrafos_originais)
-        xlsx_entrada = criar_arquivo_xlsx(
+        docx_entrada = criar_docx(tmp_path / "aviso_condominio.docx", paragrafos_originais)
+        xlsx_entrada = criar_xlsx(
             tmp_path / "cobrancas.xlsx",
-            colunas=["Morador", "Numero_Cota", "Vencimento", "Valor"],
-            linhas=[
+            [
+                ["Morador", "Numero_Cota", "Vencimento", "Valor"],
                 ["Helena Castro", 8, "15/09/2026", "R$ 510,00"],
                 ["Marcos Dias", 3, "20/09/2026", "R$ 390,00"],
             ],
@@ -249,16 +173,15 @@ class TestFluxoIntegradoComArquivosReais:
     ) -> None:
         colunas = ["Convidado", "Tema", "Sala"]
         linha: list[object] = ["Eduardo Nunes", "Arquitetura Hexagonal", 9]
-        docx_entrada = criar_arquivo_docx(
+        docx_entrada = criar_docx(
             tmp_path / "convite_base.docx",
             [
                 "Convidamos Patrícia Gomes para a palestra Inteligência Artificial na sala 4.",
             ],
         )
-        xlsx_entrada = criar_arquivo_xlsx(
+        xlsx_entrada = criar_xlsx(
             tmp_path / "convidados.xlsx",
-            colunas=colunas,
-            linhas=[linha],
+            [colunas, linha],
         )
         docx_saida = tmp_path / "template_convite.docx"
         llm_client = FakeLLMClient(
@@ -271,12 +194,12 @@ class TestFluxoIntegradoComArquivosReais:
         gerador.gerar(docx_entrada, xlsx_entrada, docx_saida)
 
         assert docx_saida.is_file()
-        paragrafos_renderizados = renderizar_template_docx(
+        doc_renderizado = renderizar_docxtpl(
             caminho_template=docx_saida,
             contexto=dict(zip(colunas, linha, strict=True)),
             caminho_destino=tmp_path / "convite_eduardo.docx",
         )
-        assert paragrafos_renderizados == [
+        assert [p.text for p in doc_renderizado.paragraphs] == [
             "Convidamos Eduardo Nunes para a palestra Arquitetura Hexagonal na sala 9."
         ]
 
@@ -346,14 +269,16 @@ class TestRetentativaIntegradaDeValidacao:
         self,
         tmp_path: Path,
     ) -> None:
-        docx_entrada = criar_arquivo_docx(
+        docx_entrada = criar_docx(
             tmp_path / "declaracao_base.docx",
             ["Declaramos que Gustavo Barros concluiu 40 horas."],
         )
-        xlsx_entrada = criar_arquivo_xlsx(
+        xlsx_entrada = criar_xlsx(
             tmp_path / "participantes.xlsx",
-            colunas=["Participante", "Carga_Horaria"],
-            linhas=[["Camila Moura", 60]],
+            [
+                ["Participante", "Carga_Horaria"],
+                ["Camila Moura", 60],
+            ],
         )
         docx_saida = tmp_path / "template_declaracao.docx"
         notificacoes: list[NotificacaoProgresso] = []
@@ -385,14 +310,16 @@ class TestRetentativaIntegradaDeValidacao:
         self,
         tmp_path: Path,
     ) -> None:
-        docx_entrada = criar_arquivo_docx(
+        docx_entrada = criar_docx(
             tmp_path / "declaracao_base.docx",
             ["Declaramos que Gustavo Barros concluiu 40 horas."],
         )
-        xlsx_entrada = criar_arquivo_xlsx(
+        xlsx_entrada = criar_xlsx(
             tmp_path / "participantes.xlsx",
-            colunas=["Participante", "Carga_Horaria"],
-            linhas=[["Camila Moura", 60]],
+            [
+                ["Participante", "Carga_Horaria"],
+                ["Camila Moura", 60],
+            ],
         )
         docx_saida = tmp_path / "template_nao_deve_existir.docx"
         llm_client = FakeLLMClient(
@@ -416,14 +343,16 @@ class TestPropagacaoDeLLMErrorIntegrado:
         self,
         tmp_path: Path,
     ) -> None:
-        docx_entrada = criar_arquivo_docx(
+        docx_entrada = criar_docx(
             tmp_path / "declaracao_base.docx",
             ["Declaramos que Gustavo Barros concluiu 40 horas."],
         )
-        xlsx_entrada = criar_arquivo_xlsx(
+        xlsx_entrada = criar_xlsx(
             tmp_path / "participantes.xlsx",
-            colunas=["Participante", "Carga_Horaria"],
-            linhas=[["Camila Moura", 60]],
+            [
+                ["Participante", "Carga_Horaria"],
+                ["Camila Moura", 60],
+            ],
         )
         docx_saida = tmp_path / "template_nao_deve_existir.docx"
         llm_client = FakeLLMClient(
@@ -444,10 +373,12 @@ class TestValidacaoDeEntradaRealNoDisco:
         tmp_path: Path,
     ) -> None:
         docx_inexistente = tmp_path / "ausente.docx"
-        xlsx_entrada = criar_arquivo_xlsx(
+        xlsx_entrada = criar_xlsx(
             tmp_path / "dados.xlsx",
-            colunas=["Participante"],
-            linhas=[["Camila Moura"]],
+            [
+                ["Participante"],
+                ["Camila Moura"],
+            ],
         )
         docx_saida = tmp_path / "saida.docx"
         llm_client = FakeLLMClient(respostas=[])
@@ -463,14 +394,16 @@ class TestValidacaoDeEntradaRealNoDisco:
         self,
         tmp_path: Path,
     ) -> None:
-        docx_entrada = criar_arquivo_docx(
+        docx_entrada = criar_docx(
             tmp_path / "base.docx",
             ["Declaramos que Gustavo Barros participou do curso."],
         )
-        xlsx_invalido = criar_arquivo_xlsx(
+        xlsx_invalido = criar_xlsx(
             tmp_path / "coluna_com_espaco.xlsx",
-            colunas=["Nome Participante"],
-            linhas=[["Camila Moura"]],
+            [
+                ["Nome Participante"],
+                ["Camila Moura"],
+            ],
         )
         docx_saida = tmp_path / "saida.docx"
         llm_client = FakeLLMClient(respostas=[])

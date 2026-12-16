@@ -1,30 +1,19 @@
 """Testes unitários do contrato LLMClient e validações de OpenAILLMClient."""
 
-import inspect
-from typing import Any, get_protocol_members
+from typing import Any
 
 import pytest
 
 from gerador_templates.infra.openai_client import OpenAILLMClient
 from gerador_templates.nucleo.contratos import LLMClient
 from gerador_templates.nucleo.erros import GeradorTemplatesError, LLMError
+from tests.helpers import assert_satisfaz_protocolo
 
 _PARAMETROS_PADRAO: dict[str, Any] = {
     "base_url": "http://localhost:11434/v1",
     "api_key": "chave-teste",
     "model": "qwen3.5:9b-q4_K_M",
 }
-
-
-def _extrair_assinatura(
-    funcao: Any,
-    *,
-    ignorar_self: bool = False,
-) -> list[tuple[str, inspect._ParameterKind, object]]:
-    parametros = list(inspect.signature(funcao).parameters.values())
-    if ignorar_self:
-        parametros = parametros[1:]
-    return [(param.name, param.kind, param.default) for param in parametros]
 
 
 class FakeLLMClient:
@@ -40,20 +29,12 @@ class TestContratoLLMClient:
 
     def test_fake_satisfaz_protocolo_llm_client(self) -> None:
         fake = FakeLLMClient()
-        assert isinstance(fake, LLMClient)
+        assert_satisfaz_protocolo(fake, LLMClient)
         assert fake.completar("sys", "usr") == "sys|usr"
 
     def test_openai_client_satisfaz_protocolo_e_assinaturas(self) -> None:
         client = OpenAILLMClient(**_PARAMETROS_PADRAO)
-        assert isinstance(client, LLMClient)
-
-        for nome_metodo in sorted(get_protocol_members(LLMClient)):
-            membro_protocolo = getattr(LLMClient, nome_metodo)
-            if not callable(membro_protocolo):
-                continue
-            params_protocolo = _extrair_assinatura(membro_protocolo, ignorar_self=True)
-            params_impl = _extrair_assinatura(getattr(client, nome_metodo))
-            assert params_impl == params_protocolo
+        assert_satisfaz_protocolo(client, LLMClient)
 
 
 class TestConfiguracaoPadrao:

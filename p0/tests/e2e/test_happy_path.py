@@ -1,20 +1,13 @@
+from pathlib import Path
 import subprocess
 import sys
-from pathlib import Path
 
 import openpyxl
 import pytest
-from docx import Document
-from docxtpl import DocxTemplate
 from pytest import fixture
 
-TESTS_DIR = Path(__file__).resolve().parents[1]
-PROJECT_DIR = TESTS_DIR.parent
-
-
-@fixture
-def fixtures_dir() -> Path:
-    return TESTS_DIR / "fixtures"
+from tests.conftest import PROJECT_DIR
+from tests.helpers import ler_paragrafos_docx, renderizar_docxtpl
 
 
 @fixture
@@ -33,10 +26,7 @@ def docx_esperado(fixtures_dir: Path) -> Path:
 
 
 def _renderizar_texto(template_path: Path, contexto: dict[str, object], destino: Path) -> str:
-    template = DocxTemplate(str(template_path))
-    template.render(contexto)
-    template.save(str(destino))
-    doc = Document(str(destino))
+    doc = renderizar_docxtpl(template_path, contexto, destino)
     return "\n".join(p.text for p in doc.paragraphs)
 
 
@@ -127,13 +117,9 @@ def test_happy_path(
 
     # 6. ...para conferir se os placeholders estão nos lugares certos
     # e com os nomes corretos (os mesmos das colunas da planilha).
-    docx_gerado = Document(str(docx_saida))
-    docx_previsto = Document(str(docx_esperado))
-    docx_original = Document(str(docx_entrada))
-
-    paragrafos_gerados = [p.text for p in docx_gerado.paragraphs]
-    paragrafos_previstos = [p.text for p in docx_previsto.paragraphs]
-    paragrafos_originais = [p.text for p in docx_original.paragraphs]
+    paragrafos_gerados = ler_paragrafos_docx(docx_saida)
+    paragrafos_previstos = ler_paragrafos_docx(docx_esperado)
+    paragrafos_originais = ler_paragrafos_docx(docx_entrada)
     texto_completo = "\n".join(paragrafos_gerados)
 
     assert paragrafos_gerados == paragrafos_previstos, (

@@ -23,6 +23,7 @@ from gerador_templates.nucleo.erros import (
     ValidacaoMapeamentoError,
 )
 from gerador_templates.nucleo.gerador import GeradorTemplates
+from tests.helpers import assert_satisfaz_protocolo
 
 
 @dataclass(frozen=True)
@@ -352,9 +353,9 @@ class TestContratosEArquitetura:
     def test_fakes_satisfazem_protocolos_do_nucleo(self, cenario: CenarioEntrada) -> None:
         repo, extrator, validador, _ = _criar_dependencias(cenario)
 
-        assert isinstance(repo, RepositorioDocumentos)
-        assert isinstance(extrator, ExtratorMapeamento)
-        assert isinstance(validador, ValidadorMapeamento)
+        assert_satisfaz_protocolo(repo, RepositorioDocumentos)
+        assert_satisfaz_protocolo(extrator, ExtratorMapeamento)
+        assert_satisfaz_protocolo(validador, ValidadorMapeamento)
 
     def test_validacao_mapeamento_error_herda_de_gerador_templates_error(self) -> None:
         assert issubclass(ValidacaoMapeamentoError, GeradorTemplatesError)

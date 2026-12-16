@@ -8,15 +8,17 @@ import zipfile
 import openpyxl
 import pytest
 from docx import Document
-from docx.document import Document as DocxDocument
 from docx.shared import Pt
-from docxtpl import DocxTemplate
 
 from gerador_templates.infra.documentos import RepositorioDocumentosLocal
 from gerador_templates.nucleo.contratos import DadosPlanilha
 from gerador_templates.nucleo.erros import DocumentoError
-
-TESTS_DIR = Path(__file__).resolve().parents[1]
+from tests.helpers import (
+    criar_docx,
+    criar_xlsx,
+    ler_paragrafos_docx,
+    renderizar_docxtpl,
+)
 
 
 @dataclass(frozen=True)
@@ -40,11 +42,6 @@ def repo() -> RepositorioDocumentosLocal:
 
 
 @pytest.fixture
-def fixtures_dir() -> Path:
-    return TESTS_DIR / "fixtures"
-
-
-@pytest.fixture
 def cenario_fixture(fixtures_dir: Path) -> CenarioFixture:
     """Cenário baseado nos arquivos já existentes do teste E2E."""
     return CenarioFixture(
@@ -60,37 +57,12 @@ def cenario_fixture(fixtures_dir: Path) -> CenarioFixture:
     )
 
 
-def _criar_docx(caminho: Path, paragrafos: list[str]) -> Path:
-    doc = Document()
-    for texto in paragrafos:
-        doc.add_paragraph(texto)
-    doc.save(str(caminho))
-    return caminho
-
-
-def _criar_xlsx(
-    caminho: Path,
-    linhas: list[list[object]],
-    *,
-    nome_aba: str = "Dados",
-) -> Path:
-    workbook = openpyxl.Workbook()
-    planilha = workbook.active
-    assert planilha is not None
-    planilha.title = nome_aba
-    for linha in linhas:
-        planilha.append(linha)
-    workbook.save(str(caminho))
-    workbook.close()
-    return caminho
-
-
 def _criar_xlsx_sem_dimension(
     caminho: Path,
     linhas: list[list[object]],
 ) -> Path:
     bruto = caminho.with_suffix(".bruto.xlsx")
-    _criar_xlsx(bruto, linhas)
+    criar_xlsx(bruto, linhas)
     with zipfile.ZipFile(bruto, "r") as zip_origem, zipfile.ZipFile(caminho, "w") as zip_destino:
         for info in zip_origem.infolist():
             conteudo = zip_origem.read(info.filename)
@@ -101,22 +73,6 @@ def _criar_xlsx_sem_dimension(
     return caminho
 
 
-def _ler_paragrafos_docx(caminho: Path) -> list[str]:
-    doc = Document(str(caminho))
-    return [p.text for p in doc.paragraphs]
-
-
-def _renderizar_docxtpl(
-    caminho_template: Path,
-    contexto: dict[str, object],
-    caminho_destino: Path,
-) -> DocxDocument:
-    template = DocxTemplate(str(caminho_template))
-    template.render(contexto)
-    template.save(str(caminho_destino))
-    return Document(str(caminho_destino))
-
-
 class TestLeituraDocx:
     def test_le_paragrafo_unico_preservando_acentos_e_caracteres_especiais(
         self,
@@ -124,7 +80,7 @@ class TestLeituraDocx:
         repo: RepositorioDocumentosLocal,
     ) -> None:
         texto = "Cobrança de R$ 480,00 (10% de desconto) até 15/09/2026 — João & Maria."
-        caminho = _criar_docx(tmp_path / "unico.docx", [texto])
+        caminho = criar_docx(tmp_path / "unico.docx", [texto])
 
         assert repo.ler_docx(caminho) == texto
 
@@ -138,7 +94,7 @@ class TestLeituraDocx:
             "Informamos que o aluno João Silva possui 5 faltas.",
             "Atenciosamente, Secretaria.",
         ]
-        caminho = _criar_docx(tmp_path / "multiplos.docx", paragrafos)
+        caminho = criar_docx(tmp_path / "multiplos.docx", paragrafos)
 
         assert repo.ler_docx(caminho) == "\n".join(paragrafos)
 
@@ -264,7 +220,7 @@ class TestLeituraDocx:
     ) -> None:
         texto = repo.ler_docx(cenario_fixture.docx_entrada)
 
-        assert texto == "\n".join(_ler_paragrafos_docx(cenario_fixture.docx_entrada))
+        assert texto == "\n".join(ler_paragrafos_docx(cenario_fixture.docx_entrada))
 
     def test_rejeita_docx_inexistente(
         self,
@@ -300,7 +256,7 @@ class TestLeituraDocx:
         tmp_path: Path,
         repo: RepositorioDocumentosLocal,
     ) -> None:
-        caminho = _criar_docx(tmp_path / "vazio.docx", ["", "   \t  "])
+        caminho = criar_docx(tmp_path / "vazio.docx", ["", "   \t  "])
 
         with pytest.raises(DocumentoError):
             repo.ler_docx(caminho)
@@ -332,7 +288,7 @@ class TestLeituraPlanilha:
         tmp_path: Path,
         repo: RepositorioDocumentosLocal,
     ) -> None:
-        caminho = _criar_xlsx(
+        caminho = criar_xlsx(
             tmp_path / "tipos.xlsx",
             [
                 ["Aluno", "Faltas", "Media", "Observacao"],
@@ -356,7 +312,7 @@ class TestLeituraPlanilha:
         tmp_path: Path,
         repo: RepositorioDocumentosLocal,
     ) -> None:
-        caminho = _criar_xlsx(
+        caminho = criar_xlsx(
             tmp_path / "linhas_vazias.xlsx",
             [
                 ["Aluno", "Faltas"],
@@ -379,7 +335,7 @@ class TestLeituraPlanilha:
         for indice in range(1, 21):
             linhas.append([f"Aluno_{indice}", indice])
 
-        caminho = _criar_xlsx(tmp_path / "muitas_linhas.xlsx", linhas)
+        caminho = criar_xlsx(tmp_path / "muitas_linhas.xlsx", linhas)
         repo_limitado = RepositorioDocumentosLocal(max_amostras=3)
         dados = repo_limitado.ler_planilha(caminho)
 
@@ -395,7 +351,7 @@ class TestLeituraPlanilha:
         tmp_path: Path,
         repo: RepositorioDocumentosLocal,
     ) -> None:
-        caminho = _criar_xlsx(
+        caminho = criar_xlsx(
             tmp_path / "formulas.xlsx",
             [
                 ["Base", "Dobro"],
@@ -477,7 +433,7 @@ class TestLeituraPlanilha:
         tmp_path: Path,
         repo: RepositorioDocumentosLocal,
     ) -> None:
-        caminho = _criar_xlsx(tmp_path / "vazia.xlsx", [])
+        caminho = criar_xlsx(tmp_path / "vazia.xlsx", [])
 
         with pytest.raises(DocumentoError):
             repo.ler_planilha(caminho)
@@ -495,7 +451,7 @@ class TestLeituraPlanilha:
         repo: RepositorioDocumentosLocal,
         linhas_sem_dados: list[list[object]],
     ) -> None:
-        caminho = _criar_xlsx(tmp_path / "sem_dados.xlsx", linhas_sem_dados)
+        caminho = criar_xlsx(tmp_path / "sem_dados.xlsx", linhas_sem_dados)
 
         with pytest.raises(DocumentoError):
             repo.ler_planilha(caminho)
@@ -505,7 +461,7 @@ class TestLeituraPlanilha:
         tmp_path: Path,
         repo: RepositorioDocumentosLocal,
     ) -> None:
-        caminho = _criar_xlsx(
+        caminho = criar_xlsx(
             tmp_path / "cabecalho_invalido.xlsx",
             [
                 ["Nome Participante", "Disciplina"],
@@ -527,7 +483,7 @@ class TestSalvarTemplate:
             "Prezada Maria Silva, o aluno João Silva teve 5 faltas.",
             "Disciplina: Matemática.",
         ]
-        entrada = _criar_docx(tmp_path / "entrada.docx", originais)
+        entrada = criar_docx(tmp_path / "entrada.docx", originais)
         saida = tmp_path / "template.docx"
 
         repo.salvar_template(
@@ -541,11 +497,11 @@ class TestSalvarTemplate:
             saida,
         )
 
-        assert _ler_paragrafos_docx(saida) == [
+        assert ler_paragrafos_docx(saida) == [
             "Prezada {{ Nome_Responsavel }}, o aluno {{ Nome_Aluno }} teve {{ Faltas }} faltas.",
             "Disciplina: {{ Disciplina }}.",
         ]
-        assert _ler_paragrafos_docx(entrada) == originais
+        assert ler_paragrafos_docx(entrada) == originais
 
     def test_substitui_trechos_divididos_entre_runs_preservando_formatacao(
         self,
@@ -784,13 +740,13 @@ class TestSalvarTemplate:
         tmp_path: Path,
         repo: RepositorioDocumentosLocal,
     ) -> None:
-        entrada = _criar_docx(tmp_path / "base.docx", ["Aluno João Silva."])
+        entrada = criar_docx(tmp_path / "base.docx", ["Aluno João Silva."])
         saida = tmp_path / "aninhado" / "subpasta" / "template.docx"
 
         repo.salvar_template(entrada, {"João Silva": "Nome_Aluno"}, saida)
 
         assert saida.is_file()
-        assert _ler_paragrafos_docx(saida) == ["Aluno {{ Nome_Aluno }}."]
+        assert ler_paragrafos_docx(saida) == ["Aluno {{ Nome_Aluno }}."]
 
     def test_rejeita_salvar_quando_entrada_inexistente(
         self,
@@ -836,7 +792,7 @@ class TestSalvarTemplate:
         tmp_path: Path,
         repo: RepositorioDocumentosLocal,
     ) -> None:
-        entrada = _criar_docx(tmp_path / "base.docx", ["Aluno João Silva."])
+        entrada = criar_docx(tmp_path / "base.docx", ["Aluno João Silva."])
         saida = tmp_path / "saida.docx"
 
         with pytest.raises(DocumentoError):
@@ -849,7 +805,7 @@ class TestSalvarTemplate:
         tmp_path: Path,
         repo: RepositorioDocumentosLocal,
     ) -> None:
-        entrada = _criar_docx(tmp_path / "base.docx", ["Aluno João Silva."])
+        entrada = criar_docx(tmp_path / "base.docx", ["Aluno João Silva."])
         diretorio_saida = tmp_path / "pasta_existente"
         diretorio_saida.mkdir()
 
@@ -861,7 +817,7 @@ class TestSalvarTemplate:
         tmp_path: Path,
         repo: RepositorioDocumentosLocal,
     ) -> None:
-        entrada = _criar_docx(tmp_path / "base.docx", ["Aluno João Silva."])
+        entrada = criar_docx(tmp_path / "base.docx", ["Aluno João Silva."])
         pai_arquivo = tmp_path / "nao_e_pasta"
         pai_arquivo.write_text("bloqueio", encoding="utf-8")
 
@@ -888,7 +844,7 @@ class TestCompatibilidadeDocxTplEFixtures:
             saida,
         )
 
-        assert _ler_paragrafos_docx(saida) == _ler_paragrafos_docx(
+        assert ler_paragrafos_docx(saida) == ler_paragrafos_docx(
             cenario_fixture.docx_esperado
         )
 
@@ -908,12 +864,12 @@ class TestCompatibilidadeDocxTplEFixtures:
         )
 
         contexto = dict(dados.amostras[0])
-        doc_renderizado = _renderizar_docxtpl(
+        doc_renderizado = renderizar_docxtpl(
             template_gerado,
             contexto,
             tmp_path / "renderizado.docx",
         )
-        doc_previsto = _renderizar_docxtpl(
+        doc_previsto = renderizar_docxtpl(
             cenario_fixture.docx_esperado,
             contexto,
             tmp_path / "previsto_renderizado.docx",
@@ -950,7 +906,7 @@ class TestCompatibilidadeDocxTplEFixtures:
             template_gerado,
         )
 
-        doc_renderizado = _renderizar_docxtpl(
+        doc_renderizado = renderizar_docxtpl(
             template_gerado,
             {"Nome_Responsavel": "Ana Souza", "Disciplina": "História"},
             tmp_path / "complexo_renderizado.docx",

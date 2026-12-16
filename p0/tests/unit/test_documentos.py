@@ -1,8 +1,7 @@
 """Testes unitários em memória do adaptador de documentos (contrato e lógica pura)."""
 
-import inspect
 import keyword
-from typing import Any, get_protocol_members
+from typing import Any
 
 import pytest
 
@@ -13,17 +12,7 @@ from gerador_templates.infra.documentos import (
 )
 from gerador_templates.nucleo.contratos import RepositorioDocumentos
 from gerador_templates.nucleo.erros import DocumentoError, GeradorTemplatesError
-
-
-def _extrair_assinatura(
-    funcao: object,
-    *,
-    ignorar_self: bool = False,
-) -> list[tuple[str, inspect._ParameterKind, object]]:
-    parametros = list(inspect.signature(funcao).parameters.values())
-    if ignorar_self:
-        parametros = parametros[1:]
-    return [(param.name, param.kind, param.default) for param in parametros]
+from tests.helpers import assert_satisfaz_protocolo
 
 
 class TestContratoEConfiguracao:
@@ -32,15 +21,7 @@ class TestContratoEConfiguracao:
 
     def test_repositorio_satisfaz_protocolo_e_assinaturas(self) -> None:
         repo = RepositorioDocumentosLocal()
-        assert isinstance(repo, RepositorioDocumentos)
-
-        for nome_metodo in sorted(get_protocol_members(RepositorioDocumentos)):
-            membro_protocolo = getattr(RepositorioDocumentos, nome_metodo)
-            if not callable(membro_protocolo):
-                continue
-            params_protocolo = _extrair_assinatura(membro_protocolo, ignorar_self=True)
-            params_impl = _extrair_assinatura(getattr(repo, nome_metodo))
-            assert params_impl == params_protocolo
+        assert_satisfaz_protocolo(repo, RepositorioDocumentos)
 
     def test_max_amostras_usa_padrao_seguro(self) -> None:
         repo = RepositorioDocumentosLocal()
