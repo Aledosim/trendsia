@@ -439,6 +439,31 @@ class TestCarregamentoDeArquivoDotEnv:
 
         assert kwargs_capturados.get("encoding") == "utf-8"
 
+    def test_trata_chave_sem_sinal_de_igual_no_dotenv_como_vazia(
+        self,
+        escrever_env: _EscreverEnv,
+    ) -> None:
+        env_opcional_sem_valor = escrever_env(
+            (
+                "LLM_BASE_URL=http://localhost:11434/v1\n"
+                "LLM_API_KEY=chave-teste\n"
+                "LLM_MODEL\n"
+            ),
+            nome="opcional_sem_igual.env",
+        )
+        config = carregar_configuracao_llm(caminho_env=env_opcional_sem_valor, environ={})
+        assert config.model == "qwen3.5:9b-q4_K_M"
+
+        env_obrigatoria_sem_valor = escrever_env(
+            (
+                "LLM_BASE_URL=http://localhost:11434/v1\n"
+                "LLM_API_KEY\n"
+            ),
+            nome="obrigatoria_sem_igual.env",
+        )
+        with pytest.raises(ConfiguracaoError, match="LLM_API_KEY"):
+            carregar_configuracao_llm(caminho_env=env_obrigatoria_sem_valor, environ={})
+
 
 class TestPrecedenciaECombinacao:
     def test_variavel_de_ambiente_sobrescreve_valor_do_dotenv(
@@ -542,6 +567,42 @@ class TestPrecedenciaECombinacao:
                 environ={"LLM_API_KEY": ""},
             )
 
+    def test_base_url_vazia_no_ambiente_nao_cai_silenciosamente_para_dotenv(
+        self,
+        escrever_env: _EscreverEnv,
+    ) -> None:
+        arquivo_env = escrever_env(
+            (
+                "LLM_BASE_URL=http://arquivo.exemplo/v1\n"
+                "LLM_PROXY_PORT=31245\n"
+                "LLM_API_KEY=chave-do-arquivo\n"
+            )
+        )
+
+        with pytest.raises(ConfiguracaoError, match="LLM_BASE_URL"):
+            carregar_configuracao_llm(
+                caminho_env=arquivo_env,
+                environ={"LLM_BASE_URL": ""},
+            )
+
+    def test_porta_publica_vazia_no_ambiente_nao_cai_silenciosamente_para_dotenv(
+        self,
+        escrever_env: _EscreverEnv,
+    ) -> None:
+        arquivo_env = escrever_env(
+            (
+                "LLM_BASE_URL=http://arquivo.exemplo/v1\n"
+                "LLM_PROXY_PORT=31245\n"
+                "LLM_API_KEY=chave-do-arquivo\n"
+            )
+        )
+
+        with pytest.raises(ConfiguracaoError, match="LLM_PROXY_PORT"):
+            carregar_configuracao_llm(
+                caminho_env=arquivo_env,
+                environ={"LLM_PROXY_PORT": ""},
+            )
+
 
 class TestValidacaoCamposObrigatoriosEBaseURL:
     def test_rejeita_api_key_ausente(self) -> None:
@@ -603,6 +664,7 @@ class TestValidacaoCamposObrigatoriosEBaseURL:
             "http://",
             "https://",
             "http://:8080/v1",
+            "http://localhost:0/v1",
             "http://localhost:99999/v1",
             "http://host com espaco/v1",
             "http://localhost:11434/v1 beta",
