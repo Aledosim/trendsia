@@ -18,6 +18,7 @@ from gerador_templates.nucleo.contratos import (
 )
 from gerador_templates.nucleo.erros import (
     DocumentoError,
+    GeradorTemplatesError,
     LLMError,
     ValidacaoMapeamentoError,
 )
@@ -355,33 +356,48 @@ class TestContratosEArquitetura:
         assert isinstance(extrator, ExtratorMapeamento)
         assert isinstance(validador, ValidadorMapeamento)
 
-    def test_modulo_gerador_nao_importa_dependencias_externas(self) -> None:
+    def test_validacao_mapeamento_error_herda_de_gerador_templates_error(self) -> None:
+        assert issubclass(ValidacaoMapeamentoError, GeradorTemplatesError)
+
+    def test_modulos_do_nucleo_nao_importam_dependencias_externas(self) -> None:
         assert modulo_gerador.__file__ is not None
-        caminho_modulo = Path(modulo_gerador.__file__).resolve()
-        arvore = ast.parse(caminho_modulo.read_text(encoding="utf-8"))
+        pasta_nucleo = Path(modulo_gerador.__file__).resolve().parent
+        arquivos_nucleo = sorted(pasta_nucleo.glob("*.py"))
+        assert arquivos_nucleo
 
         pacotes_proibidos = {"openai", "httpx", "dotenv", "docx", "openpyxl", "docxtpl"}
-        prefixos_internos_proibidos = ("gerador_templates.infra", "gerador_templates.cli")
-        modulos_importados: set[str] = set()
-
-        for no in ast.walk(arvore):
-            if isinstance(no, ast.Import):
-                for alias in no.names:
-                    modulos_importados.add(alias.name)
-            elif isinstance(no, ast.ImportFrom):
-                assert no.level <= 1, (
-                    f"Import relativo saindo de nucleo/ não permitido: level={no.level}, module={no.module}"
-                )
-                if no.module is not None:
-                    modulos_importados.add(no.module)
-
-        pacotes_raiz = {m.split(".")[0] for m in modulos_importados}
-        assert not (pacotes_raiz & pacotes_proibidos)
-        assert not any(
-            m == prefixo or m.startswith(f"{prefixo}.")
-            for m in modulos_importados
-            for prefixo in prefixos_internos_proibidos
+        prefixos_internos_proibidos = (
+            "gerador_templates.infra",
+            "gerador_templates.cli",
+            "gerador_templates.composicao",
         )
+
+        for caminho_modulo in arquivos_nucleo:
+            arvore = ast.parse(caminho_modulo.read_text(encoding="utf-8"))
+            modulos_importados: set[str] = set()
+
+            for no in ast.walk(arvore):
+                if isinstance(no, ast.Import):
+                    for alias in no.names:
+                        modulos_importados.add(alias.name)
+                elif isinstance(no, ast.ImportFrom):
+                    assert no.level <= 1, (
+                        f"Import relativo saindo de nucleo/ em {caminho_modulo.name}: "
+                        f"level={no.level}, module={no.module}"
+                    )
+                    if no.module is not None:
+                        modulos_importados.add(no.module)
+
+            pacotes_raiz = {m.split(".")[0] for m in modulos_importados}
+            assert not (pacotes_raiz & pacotes_proibidos), (
+                f"Dependência externa proibida em {caminho_modulo.name}: "
+                f"{pacotes_raiz & pacotes_proibidos}"
+            )
+            assert not any(
+                m == prefixo or m.startswith(f"{prefixo}.")
+                for m in modulos_importados
+                for prefixo in prefixos_internos_proibidos
+            ), f"Import interno proibido em {caminho_modulo.name}: {modulos_importados}"
 
 
 class TestValidacaoParametros:
@@ -394,7 +410,7 @@ class TestValidacaoParametros:
             validador=validador,
         )
 
-        assert gerador.max_tentativas >= 1
+        assert gerador.max_tentativas == 3
         assert gerador.on_progresso is None
 
     def test_aceita_on_progresso_chamavel(self, cenario: CenarioEntrada) -> None:
@@ -441,7 +457,7 @@ class TestValidacaoParametros:
                 max_tentativas=max_tentativas,
             )
 
-    @pytest.mark.parametrize("on_progresso", ["texto", 123, True, object()])
+    @pytest.mark.parametrize("on_progresso", ["texto", 123, True, False, object()])
     def test_rejeita_on_progresso_nao_chamavel(
         self,
         cenario: CenarioEntrada,
