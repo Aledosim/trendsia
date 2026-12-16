@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 from pathlib import Path
+import re
+import zipfile
 
 import openpyxl
 import pytest
@@ -80,6 +82,22 @@ def _criar_xlsx(
         planilha.append(linha)
     workbook.save(str(caminho))
     workbook.close()
+    return caminho
+
+
+def _criar_xlsx_sem_dimension(
+    caminho: Path,
+    linhas: list[list[object]],
+) -> Path:
+    bruto = caminho.with_suffix(".bruto.xlsx")
+    _criar_xlsx(bruto, linhas)
+    with zipfile.ZipFile(bruto, "r") as zip_origem, zipfile.ZipFile(caminho, "w") as zip_destino:
+        for info in zip_origem.infolist():
+            conteudo = zip_origem.read(info.filename)
+            if info.filename == "xl/worksheets/sheet1.xml":
+                conteudo = re.sub(rb"<dimension[^>]*/>", b"", conteudo)
+            zip_destino.writestr(info, conteudo)
+    bruto.unlink()
     return caminho
 
 
@@ -222,6 +240,22 @@ class TestLeituraDocx:
 
         assert "Tabela Principal" in texto
         assert "Conteúdo da Subtabela" in texto
+
+    def test_le_documento_com_texto_apenas_em_tabela_sem_paragrafos_no_corpo(
+        self,
+        tmp_path: Path,
+        repo: RepositorioDocumentosLocal,
+    ) -> None:
+        caminho = tmp_path / "apenas_tabela.docx"
+        doc = Document()
+        tabela = doc.add_table(rows=1, cols=2)
+        tabela.cell(0, 0).text = "Aluno"
+        tabela.cell(0, 1).text = "João Silva"
+        doc.save(str(caminho))
+
+        texto = repo.ler_docx(caminho)
+
+        assert texto == "Aluno\nJoão Silva"
 
     def test_le_fixture_real_docx_entrada(
         self,
@@ -372,6 +406,42 @@ class TestLeituraPlanilha:
 
         # Sem recálculo salvo no Excel, data_only=True lê None em vez da fórmula literal "=A2*2".
         assert dados.amostras == ({"Base": 5, "Dobro": None},)
+
+    def test_preenche_com_none_linhas_curtas_em_xlsx_sem_tag_dimension(
+        self,
+        tmp_path: Path,
+        repo: RepositorioDocumentosLocal,
+    ) -> None:
+        caminho = _criar_xlsx_sem_dimension(
+            tmp_path / "linha_curta.xlsx",
+            [
+                ["Aluno", "Faltas", "Observacao"],
+                ["Ana", 2],
+            ],
+        )
+
+        dados = repo.ler_planilha(caminho)
+
+        assert dados.colunas == ("Aluno", "Faltas", "Observacao")
+        assert dados.amostras == ({"Aluno": "Ana", "Faltas": 2, "Observacao": None},)
+
+    def test_descarta_colunas_extras_a_direita_em_xlsx_sem_tag_dimension(
+        self,
+        tmp_path: Path,
+        repo: RepositorioDocumentosLocal,
+    ) -> None:
+        caminho = _criar_xlsx_sem_dimension(
+            tmp_path / "colunas_extras.xlsx",
+            [
+                ["Aluno", "Faltas"],
+                ["Ana", 2, "ColunaExtra", 99],
+            ],
+        )
+
+        dados = repo.ler_planilha(caminho)
+
+        assert dados.colunas == ("Aluno", "Faltas")
+        assert dados.amostras == ({"Aluno": "Ana", "Faltas": 2},)
 
     def test_rejeita_xlsx_inexistente(
         self,
@@ -535,6 +605,89 @@ class TestSalvarTemplate:
 
         assert runs_nao_vazios[-1].text == " confirmada!"
         assert runs_nao_vazios[-1].italic is True
+
+    def test_substitui_multiplos_trechos_no_mesmo_run_preservando_indices(
+        self,
+        tmp_path: Path,
+        repo: RepositorioDocumentosLocal,
+    ) -> None:
+        entrada = tmp_path / "mesmo_run.docx"
+        doc = Document()
+        paragrafo = doc.add_paragraph()
+        run_unico = paragrafo.add_run("Prezada Maria Silva, o aluno João Silva teve 5 faltas.")
+        run_unico.bold = True
+        doc.save(str(entrada))
+
+        saida = tmp_path / "saida_mesmo_run.docx"
+        repo.salvar_template(
+            entrada,
+            {
+                "Maria Silva": "Nome_Responsavel",
+                "João Silva": "Nome_Aluno",
+                "5": "Faltas",
+            },
+            saida,
+        )
+
+        doc_saida = Document(str(saida))
+        assert len(doc_saida.paragraphs[0].runs) == 1
+        run_saida = doc_saida.paragraphs[0].runs[0]
+        assert run_saida.text == (
+            "Prezada {{ Nome_Responsavel }}, o aluno {{ Nome_Aluno }} teve {{ Faltas }} faltas."
+        )
+        assert run_saida.bold is True
+
+    def test_substitui_trechos_adjacentes_que_compartilham_um_run_e_com_run_vazio_intermediario(
+        self,
+        tmp_path: Path,
+        repo: RepositorioDocumentosLocal,
+    ) -> None:
+        entrada = tmp_path / "runs_adjacentes.docx"
+        doc = Document()
+        paragrafo = doc.add_paragraph()
+        run_0 = paragrafo.add_run("Maria")
+        run_0.bold = True
+        paragrafo.add_run("")
+        run_2 = paragrafo.add_run(" Silva e João")
+        run_2.underline = True
+        run_3 = paragrafo.add_run(" Silva.")
+        run_3.italic = True
+        doc.save(str(entrada))
+
+        saida = tmp_path / "saida_runs_adjacentes.docx"
+        repo.salvar_template(
+            entrada,
+            {"Maria Silva": "Nome_Responsavel", "João Silva": "Nome_Aluno"},
+            saida,
+        )
+
+        doc_saida = Document(str(saida))
+        paragrafo_saida = doc_saida.paragraphs[0]
+        assert paragrafo_saida.text == "{{ Nome_Responsavel }} e {{ Nome_Aluno }}."
+        runs_nao_vazios = [r for r in paragrafo_saida.runs if r.text]
+        assert [(r.text, r.bold, r.underline, r.italic) for r in runs_nao_vazios] == [
+            ("{{ Nome_Responsavel }}", True, None, None),
+            (" e {{ Nome_Aluno }}", None, True, None),
+            (".", None, None, True),
+        ]
+
+    def test_salva_template_com_texto_apenas_em_tabela(
+        self,
+        tmp_path: Path,
+        repo: RepositorioDocumentosLocal,
+    ) -> None:
+        entrada = tmp_path / "apenas_tabela.docx"
+        doc = Document()
+        tabela = doc.add_table(rows=1, cols=1)
+        tabela.cell(0, 0).text = "Aluno: João Silva"
+        doc.save(str(entrada))
+
+        saida = tmp_path / "saida_apenas_tabela.docx"
+        repo.salvar_template(entrada, {"João Silva": "Nome_Aluno"}, saida)
+
+        doc_saida = Document(str(saida))
+        assert doc_saida.paragraphs == []
+        assert doc_saida.tables[0].cell(0, 0).text == "Aluno: {{ Nome_Aluno }}"
 
     def test_substitui_trechos_em_celulas_de_tabelas(
         self,
