@@ -66,11 +66,22 @@ para outros formatos (como PDF) fora da renderização padrão estão além do e
 
 ---
 
-### *Seções a serem preenchidas nas próximas entregas (Detalhes de Implementação e Testes):*
-
 ## Instalação
 
-*(Em desenvolvimento)*
+Com Python 3.13+ disponível, crie e ative um ambiente virtual na raiz do projeto e instale as
+dependências:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+Para executar a suíte de testes automatizados, instale também as dependências de desenvolvimento:
+
+```bash
+pip install -r requirements-dev.txt
+```
 
 ## Configuração do Acesso ao LLM e Indicação dos Testes
 
@@ -161,25 +172,36 @@ LLM_MODEL=qwen3.5:9b-q4_K_M
 
 *(O arquivo `.env` também suporta interpolação `${VAR}` do `python-dotenv` e nunca modifica o `os.environ` global do processo.)*
 
-## Execução
-
-*(Em desenvolvimento)*
-
 ## Exemplos de Entrada e Saída
 
-*(Em desenvolvimento)*
+Nesta iteração, a ferramenta identifica os dados variáveis do documento base a partir das colunas
+e amostras da planilha e aplica as substituições de forma determinística, gerando o template
+pronto para o `python-docx-template`:
+
+- **Documento base (`.docx`):**
+  > `Prezada Maria Silva, informamos que o aluno João Silva possui 5 faltas na disciplina de Matemática.`
+- **Planilha (`.xlsx`):**
+  - Colunas: `Nome_Aluno`, `Nome_Responsavel`, `Faltas`, `Disciplina` (com linhas de exemplo).
+- **Template gerado (`.docx`):**
+  > `Prezada {{ Nome_Responsavel }}, informamos que o aluno {{ Nome_Aluno }} possui {{ Faltas }} faltas na disciplina de {{ Disciplina }}.`
 
 ## Execução dos Testes
 
-Com o ambiente virtual ativado e as dependências de desenvolvimento instaladas (`pip install -r requirements-dev.txt`):
+Com o ambiente virtual ativado e as dependências de desenvolvimento instaladas
+(`pip install -r requirements-dev.txt`):
 
 ```bash
-# Suíte padrão offline (unitários e integração sem rede/LLM real)
+# Suíte padrão offline (unitários em tests/unit/ e integração sem rede em tests/integration/)
 pytest
 
 # Smoke test de integração contra a LLM real configurada no .env
 pytest -m llm -v
 ```
+
+A execução padrão do `pytest` (configurada em `pytest.ini`) desabilita os marcadores `llm` e
+`e2e` e ativa `--random-order` para detectar dependências ocultas de ordem entre testes. A suíte
+offline cobre o núcleo de orquestração, leitura de `.env`, cliente HTTP mockado e manipulação de
+arquivos `.docx`/`.xlsx` com renderização via `docxtpl`.
 
 *(Os testes de prompt e o teste ponta a ponta `pytest -m e2e` da CLI serão habilitados à medida que os demais módulos forem concluídos.)*
 
@@ -190,18 +212,30 @@ Nesta iteração inicial do projeto, aplicam-se as seguintes limitações conhec
 - **Escopo de substituição simples de campos:** neste primeiro momento, o fluxo principal está
 deliberadamente limitado à substituição direta de campos da planilha no documento base, sem regras
 condicionais ou instruções adicionais em linguagem natural.
-- **Nomes de colunas sem espaços:** os nomes das colunas da planilha de entrada (`.xlsx`) não podem
-conter espaços em branco (ex.: usar `Nome_Aluno` em vez de `Nome do Aluno`).
+- **Nomes de colunas compatíveis com identificadores Jinja:** os nomes das colunas da planilha de
+entrada (`.xlsx`) devem ser identificadores válidos em Python/Jinja — sem espaços em branco,
+pontuação ou hífen, sem iniciar por dígito, sem duplicatas e sem usar palavras reservadas do Python
+ou do Jinja (`true`, `false`, `none`, `self`). Por exemplo, usar `Nome_Aluno` em vez de
+`Nome do Aluno` ou `Nome-Aluno`.
 - **Interface de linha de comando (CLI) para persona leiga:** por se tratar de um projeto de estudo
 em fase inicial, a ferramenta é operada via linha de comando (CLI), embora a usuária-alvo (como a
 persona Ana) em tese não tenha familiaridade técnica para executar programas em terminal. A
 interface gráfica está prevista para etapas futuras.
-- **Preservação de formatação do Word:** a verificação e preservação de formatação visual do
-documento (estilos, negrito, tabelas, cabeçalhos etc.) não é garantida nem testada nesta iteração,
-ficando planejada para uma estória dedicada.
+- **Preservação de formatação do Word:** a substituição atual cobre parágrafos do corpo (inclusive
+divididos em múltiplos `runs`, herdando a formatação básica do run inicial) e tabelas (incluindo
+células mescladas e subtabelas aninhadas), mas não contempla cabeçalhos, rodapés, caixas de texto
+nem formatações visuais complexas — itens previstos para uma iteração dedicada.
 - **Tempo de execução (desempenho):** não há garantia nem validação de tempo máximo de resposta do
 processamento nesta iteração; critérios de desempenho e *timeout* serão tratados em uma iteração
 futura.
+
+---
+
+### *Seções a serem preenchidas nas próximas entregas:*
+
+## Execução
+
+*(Em desenvolvimento)*
 
 ## Link para o Vídeo
 
