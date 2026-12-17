@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 import re
+import warnings
 import zipfile
 
 import openpyxl
@@ -71,6 +72,24 @@ def _criar_xlsx_sem_dimension(
             zip_destino.writestr(info, conteudo)
     bruto.unlink()
     return caminho
+
+
+def _reescrever_rels_estilo_libreoffice(origem: Path, destino: Path) -> Path:
+    uri_opc = b"http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties"
+    uri_libreoffice = (
+        b"http://schemas.openxmlformats.org/officedocument/2006/relationships/metadata/core-properties"
+    )
+    with (
+        zipfile.ZipFile(origem, "r") as zip_origem,
+        zipfile.ZipFile(destino, "w") as zip_destino,
+    ):
+        for info in zip_origem.infolist():
+            conteudo = zip_origem.read(info.filename)
+            if info.filename == "_rels/.rels":
+                assert uri_opc in conteudo
+                conteudo = conteudo.replace(uri_opc, uri_libreoffice)
+            zip_destino.writestr(info, conteudo)
+    return destino
 
 
 class TestLeituraDocx:
@@ -914,3 +933,47 @@ class TestCompatibilidadeDocxTplEFixtures:
 
         assert [p.text for p in doc_renderizado.paragraphs] == ["Olá Ana Souza."]
         assert doc_renderizado.tables[0].cell(0, 1).text == "História"
+
+    @pytest.mark.xfail(
+        reason=(
+            "Bug conhecido no python-docx/docxtpl ao renderizar .docx com relação "
+            "officedocument/2006/.../core-properties (LibreOffice): "
+            "https://github.com/python-openxml/python-docx/issues/1037"
+        ),
+        strict=False,
+    )
+    def test_canario_docxtpl_nao_duplica_core_xml_em_docx_do_libreoffice(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        # Canário para monitorar correção upstream no python-docx/docxtpl: se um dia
+        # este teste passar (XPASS), o filtro global de warnings em `pytest.ini` pode ser removido.
+        rascunho = tmp_path / "rascunho.docx"
+        doc = Document()
+        doc.core_properties.author = "Secretaria Escolar"
+        doc.add_paragraph("Prezada {{ Nome_Responsavel }}.")
+        doc.save(str(rascunho))
+
+        template_libreoffice = _reescrever_rels_estilo_libreoffice(
+            rascunho,
+            tmp_path / "template_libreoffice.docx",
+        )
+        caminho_renderizado = tmp_path / "renderizado_canario.docx"
+
+        with warnings.catch_warnings(record=True) as avisos:
+            warnings.simplefilter("always")
+            doc_renderizado = renderizar_docxtpl(
+                template_libreoffice,
+                {"Nome_Responsavel": "Ana Souza"},
+                caminho_renderizado,
+            )
+
+        avisos_duplicados = [
+            str(aviso.message) for aviso in avisos if "docProps/core.xml" in str(aviso.message)
+        ]
+        assert avisos_duplicados == []
+
+        with zipfile.ZipFile(caminho_renderizado, "r") as zip_renderizado:
+            assert zip_renderizado.namelist().count("docProps/core.xml") == 1
+
+        assert doc_renderizado.core_properties.author == "Secretaria Escolar"
