@@ -72,6 +72,14 @@ class TestConfiguracaoPadrao:
         assert client.temperature == float(temperature)
         assert isinstance(client.temperature, float)
 
+    def test_aceita_on_retentativa_chamavel(self) -> None:
+        def callback(tentativa: int, max_tentativas: int, motivo: str) -> None:
+            return None
+
+        client = OpenAILLMClient(**_PARAMETROS_PADRAO, on_retentativa=callback)
+
+        assert client._on_retentativa is callback
+
 
 class TestValidacaoParametros:
     @pytest.mark.parametrize("max_tentativas", [0, -1])
@@ -116,3 +124,8 @@ class TestValidacaoParametros:
     def test_rejeita_temperature_tipo_invalido(self, temperature: Any) -> None:
         with pytest.raises(TypeError, match="temperature"):
             OpenAILLMClient(**_PARAMETROS_PADRAO, temperature=temperature)
+
+    @pytest.mark.parametrize("on_retentativa", ["texto", 123, True, False, object()])
+    def test_rejeita_on_retentativa_nao_chamavel(self, on_retentativa: Any) -> None:
+        with pytest.raises(TypeError, match="on_retentativa"):
+            OpenAILLMClient(**_PARAMETROS_PADRAO, on_retentativa=on_retentativa)
