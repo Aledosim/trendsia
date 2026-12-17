@@ -97,6 +97,8 @@ class OpenAILLMClient:
                 minimo_inclusivo=0.0,
             )
         )
+        if on_retentativa is not None and not callable(on_retentativa):
+            raise TypeError("on_retentativa deve ser um chamável ou None.")
         self._on_retentativa = on_retentativa
 
         http_client = DefaultHttpxClient(verify=verify_ssl, timeout=self.timeout)
