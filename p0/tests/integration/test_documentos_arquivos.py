@@ -513,15 +513,17 @@ class TestLeituraPlanilha:
         with pytest.raises(DocumentoError):
             repo.ler_planilha(caminho)
 
+    @pytest.mark.parametrize("coluna_invalida", ["Nome Participante", "Responsável"])
     def test_rejeita_planilha_quando_validacao_de_cabecalho_falha(
         self,
         tmp_path: Path,
         repo: RepositorioDocumentosLocal,
+        coluna_invalida: str,
     ) -> None:
         caminho = criar_xlsx(
             tmp_path / "cabecalho_invalido.xlsx",
             [
-                ["Nome Participante", "Disciplina"],
+                [coluna_invalida, "Disciplina"],
                 ["Carlos", "História"],
             ],
         )

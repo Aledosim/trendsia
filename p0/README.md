@@ -212,11 +212,13 @@ Nesta iteração inicial do projeto, aplicam-se as seguintes limitações conhec
 - **Escopo de substituição simples de campos:** neste primeiro momento, o fluxo principal está
 deliberadamente limitado à substituição direta de campos da planilha no documento base, sem regras
 condicionais ou instruções adicionais em linguagem natural.
-- **Nomes de colunas compatíveis com identificadores Jinja:** os nomes das colunas da planilha de
-entrada (`.xlsx`) devem ser identificadores válidos em Python/Jinja — sem espaços em branco,
+- **Nomes de colunas restritos a identificadores ASCII compatíveis com Jinja:** nesta primeira
+iteração, os nomes das colunas da planilha de entrada (`.xlsx`) devem ser identificadores ASCII
+válidos em Python/Jinja — sem acentos ou caracteres Unicode especiais, sem espaços em branco,
 pontuação ou hífen, sem iniciar por dígito, sem duplicatas e sem usar palavras reservadas do Python
-ou do Jinja (`true`, `false`, `none`, `self`). Por exemplo, usar `Nome_Aluno` em vez de
-`Nome do Aluno` ou `Nome-Aluno`.
+ou do Jinja (`true`, `false`, `none`, `self`). Por exemplo, usar `Nome_Responsavel` em vez de
+`Responsável`, `Nome do Responsavel` ou `Nome-Responsavel`. O suporte a nomes de colunas Unicode
+(com acentuação e normalização `NFC`) está previsto para iterações futuras.
 - **Interface de linha de comando (CLI) para persona leiga:** por se tratar de um projeto de estudo
 em fase inicial, a ferramenta é operada via linha de comando (CLI), embora a usuária-alvo (como a
 persona Ana) em tese não tenha familiaridade técnica para executar programas em terminal. A

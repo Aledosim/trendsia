@@ -68,6 +68,10 @@ def _validar_nome_coluna(valor: object) -> str:
         raise DocumentoError("Nome de coluna não pode ser vazio.")
     if any(caractere.isspace() for caractere in nome):
         raise DocumentoError(f"Nome de coluna inválido (contém espaços): '{nome}'.")
+    if not nome.isascii():
+        raise DocumentoError(
+            f"Nome de coluna inválido (use apenas caracteres ASCII sem acentos): '{nome}'."
+        )
     if not nome.isidentifier() or keyword.iskeyword(nome) or nome in _PALAVRAS_RESERVADAS_JINJA:
         raise DocumentoError(f"Nome de coluna inválido para template Jinja: '{nome}'.")
     return nome

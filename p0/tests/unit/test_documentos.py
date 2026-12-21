@@ -86,6 +86,17 @@ class TestValidacaoColunas:
             validar_colunas([identificador_invalido, "Disciplina"])
 
     @pytest.mark.parametrize(
+        "coluna_nao_ascii",
+        ["Responsável", "Número_Matrícula", "Situação", "Mês", "Аluno"],
+    )
+    def test_rejeita_coluna_com_caracteres_nao_ascii(
+        self,
+        coluna_nao_ascii: str,
+    ) -> None:
+        with pytest.raises(DocumentoError):
+            validar_colunas([coluna_nao_ascii, "Disciplina"])
+
+    @pytest.mark.parametrize(
         "palavra_reservada",
         [*keyword.kwlist, "true", "false", "none", "self"],
     )
@@ -222,7 +233,10 @@ class TestSubstituicaoTextoPura:
         with pytest.raises(DocumentoError):
             substituir_trechos_texto("Texto 123", {trecho_nao_texto: "Coluna"})
 
-    @pytest.mark.parametrize("coluna_invalida", ["", "Nome Coluna", "1Coluna", "class"])
+    @pytest.mark.parametrize(
+        "coluna_invalida",
+        ["", "Nome Coluna", "1Coluna", "class", "Responsável"],
+    )
     def test_rejeita_coluna_invalida_no_mapeamento(self, coluna_invalida: str) -> None:
         with pytest.raises(DocumentoError):
             substituir_trechos_texto("Texto com João", {"João": coluna_invalida})
