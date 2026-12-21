@@ -712,6 +712,7 @@ class TestValidacaoCamposObrigatoriosEBaseURL:
             "http://localhost:abc/v1",
             "http://host com espaco/v1",
             "http://localhost:11434/v1 beta",
+            "http://[::1",
             "apenas-texto",
         ],
     )
@@ -721,6 +722,26 @@ class TestValidacaoCamposObrigatoriosEBaseURL:
                 environ={
                     "LLM_BASE_URL": url_invalida,
                     "LLM_API_KEY": "chave-teste",
+                }
+            )
+
+    @pytest.mark.parametrize(
+        "api_key_invalida",
+        [
+            "chave-ação",
+            "chave\nlinha",
+            "chave\r\nlinha",
+        ],
+    )
+    def test_rejeita_api_key_nao_ascii_ou_com_quebra_de_linha(
+        self,
+        api_key_invalida: str,
+    ) -> None:
+        with pytest.raises(ConfiguracaoError, match="LLM_API_KEY"):
+            carregar_configuracao_llm(
+                environ={
+                    "LLM_BASE_URL": "http://localhost:11434/v1",
+                    "LLM_API_KEY": api_key_invalida,
                 }
             )
 

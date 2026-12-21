@@ -510,6 +510,54 @@ class TestLeituraPlanilha:
         with pytest.raises(DocumentoError):
             repo.ler_planilha(caminho)
 
+    def test_rejeita_planilha_cuja_aba_ativa_e_chartsheet(
+        self,
+        tmp_path: Path,
+        repo: RepositorioDocumentosLocal,
+    ) -> None:
+        caminho = tmp_path / "chartsheet.xlsx"
+        wb = openpyxl.Workbook()
+        try:
+            grafico = wb.create_chartsheet("Grafico")
+            wb.active = grafico
+            wb.save(str(caminho))
+        finally:
+            wb.close()
+
+        with pytest.raises(DocumentoError):
+            repo.ler_planilha(caminho)
+
+    def test_rejeita_docx_com_content_types_xml_invalido(
+        self,
+        tmp_path: Path,
+        repo: RepositorioDocumentosLocal,
+    ) -> None:
+        caminho = tmp_path / "content_types_invalido.docx"
+        with zipfile.ZipFile(caminho, "w") as zf:
+            zf.writestr("[Content_Types].xml", "<Types/>")
+
+        with pytest.raises(DocumentoError):
+            repo.ler_docx(caminho)
+
+    def test_rejeita_docx_quando_leitura_levanta_zlib_error(
+        self,
+        tmp_path: Path,
+        repo: RepositorioDocumentosLocal,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        import zlib
+
+        caminho = tmp_path / "truncado.docx"
+        caminho.write_bytes(b"placeholder")
+
+        def _falhar_zlib(*_args: object, **_kwargs: object) -> None:
+            raise zlib.error("Error -3 while decompressing data")
+
+        monkeypatch.setattr("gerador_templates.infra.documentos.Document", _falhar_zlib)
+
+        with pytest.raises(DocumentoError):
+            repo.ler_docx(caminho)
+
     def test_rejeita_planilha_completamente_vazia(
         self,
         tmp_path: Path,

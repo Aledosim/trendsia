@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
+import zlib
 
 from docx import Document
 from docx.document import Document as DocxDocument
@@ -19,6 +20,7 @@ from docx.text.paragraph import Paragraph
 from docx.text.run import Run
 from lxml.etree import XMLSyntaxError
 import openpyxl
+from openpyxl.chartsheet import Chartsheet
 from openpyxl.utils.exceptions import InvalidFileException
 
 from gerador_templates.nucleo.contratos import DadosPlanilha
@@ -32,6 +34,9 @@ _XPATH_CONTEUDO_TEXTUAL_RUN = "w:br | w:cr | w:noBreakHyphen | w:ptab | w:t | w:
 _ERROS_LEITURA_DOCX = (
     PackageNotFoundError,
     BadZipFile,
+    zlib.error,
+    EOFError,
+    AttributeError,
     KeyError,
     OSError,
     ValueError,
@@ -41,6 +46,9 @@ _ERROS_LEITURA_DOCX = (
 _ERROS_LEITURA_XLSX = (
     InvalidFileException,
     BadZipFile,
+    zlib.error,
+    EOFError,
+    AttributeError,
     KeyError,
     OSError,
     ValueError,
@@ -429,6 +437,8 @@ class RepositorioDocumentosLocal:
             planilha = workbook.active
             if planilha is None:
                 raise DocumentoError(f"A planilha não possui aba ativa: {caminho}")
+            if isinstance(planilha, Chartsheet) or not hasattr(planilha, "iter_rows"):
+                raise DocumentoError(f"A aba ativa da planilha não é uma tabela de dados: {caminho}")
 
             # Por padrão, `iter_rows()` gera tuplas de objetos `Cell` (ou `ReadOnlyCell`
             # no modo `read_only=True`); com `values_only=True`, o iterador retorna

@@ -5,9 +5,11 @@ import math
 import ssl
 import time
 from collections.abc import Callable
+from urllib.parse import urlparse
 
 from openai import (
     APIConnectionError,
+    APIError,
     APIStatusError,
     APITimeoutError,
     AuthenticationError,
@@ -64,6 +66,47 @@ def _validar_numero(
     return numero
 
 
+def _validar_base_url(valor: object) -> str:
+    if not isinstance(valor, str):
+        raise TypeError("base_url deve ser uma string.")
+    url = valor.strip()
+    if not url:
+        raise ValueError("base_url não pode ser vazia.")
+    try:
+        partes_url = urlparse(url)
+        porta = partes_url.port
+    except ValueError as exc:
+        raise ValueError(f"base_url inválida ({url}): {exc}") from exc
+    if (
+        partes_url.scheme not in {"http", "https"}
+        or not partes_url.hostname
+        or any(caractere.isspace() for caractere in url)
+        or (porta is not None and not (1 <= porta <= 65535))
+    ):
+        raise ValueError(f"base_url inválida: {url}")
+    return url
+
+
+def _validar_api_key(valor: object) -> str:
+    if not isinstance(valor, str):
+        raise TypeError("api_key deve ser uma string.")
+    chave = valor.strip()
+    if not chave:
+        raise ValueError("api_key não pode ser vazia.")
+    if not chave.isascii() or "\n" in chave or "\r" in chave:
+        raise ValueError("api_key deve conter apenas caracteres ASCII sem quebras de linha.")
+    return chave
+
+
+def _validar_model(valor: object) -> str:
+    if not isinstance(valor, str):
+        raise TypeError("model deve ser uma string.")
+    modelo = valor.strip()
+    if not modelo:
+        raise ValueError("model não pode ser vazio.")
+    return modelo
+
+
 class OpenAILLMClient:
     """Cliente OpenAI-compatível com retentativas explícitas e tradução de erros."""
 
@@ -80,7 +123,9 @@ class OpenAILLMClient:
         espera_entre_tentativas: float = 1.0,
         on_retentativa: CallbackRetentativa | None = None,
     ) -> None:
-        self.model = model
+        base_url_validada = _validar_base_url(base_url)
+        api_key_validada = _validar_api_key(api_key)
+        self.model = _validar_model(model)
         self.timeout = float(_validar_numero(timeout, "timeout", minimo_exclusivo=0.0))
         self.temperature = float(_validar_numero(temperature, "temperature", minimo_inclusivo=0.0))
         self.max_tentativas = int(
@@ -106,8 +151,8 @@ class OpenAILLMClient:
 
         http_client = DefaultHttpxClient(verify=verify_ssl, timeout=self.timeout)
         self._sdk_client = OpenAI(
-            base_url=base_url,
-            api_key=api_key,
+            base_url=base_url_validada,
+            api_key=api_key_validada,
             timeout=self.timeout,
             max_retries=0,
             http_client=http_client,
@@ -163,6 +208,8 @@ class OpenAILLMClient:
             raise LLMError(
                 f"A requisição foi rejeitada pelo serviço de LLM (HTTP {exc.status_code}): {exc.message}"
             ) from exc
+        except APIError as exc:
+            raise LLMError(f"Erro na resposta do serviço de LLM: {exc.message}") from exc
         except json.JSONDecodeError as exc:
             raise LLMError(
                 "A LLM retornou uma resposta inválida (JSON malformado)."

@@ -68,11 +68,11 @@ def _obter_valor(
 def _validar_base_url(url: str) -> str:
     if not url:
         raise ConfiguracaoError("LLM_BASE_URL não pode ser vazia.")
-    partes_url = urlparse(url)
     try:
+        partes_url = urlparse(url)
         porta = partes_url.port
     except ValueError as exc:
-        raise ConfiguracaoError(f"LLM_BASE_URL inválida: porta fora do intervalo ({url}).") from exc
+        raise ConfiguracaoError(f"LLM_BASE_URL inválida ({url}): {exc}") from exc
 
     if (
         partes_url.scheme not in {"http", "https"}
@@ -147,6 +147,8 @@ def carregar_configuracao_llm(
     api_key = _obter_valor("LLM_API_KEY", ambiente, valores_env) or ""
     if not api_key:
         erros.append("LLM_API_KEY é obrigatória e não pode ser vazia.")
+    elif not api_key.isascii() or "\n" in api_key or "\r" in api_key:
+        erros.append("LLM_API_KEY deve conter apenas caracteres ASCII sem quebras de linha.")
 
     if erros:
         raise ConfiguracaoError(" ".join(erros))

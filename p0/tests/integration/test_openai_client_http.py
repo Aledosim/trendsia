@@ -655,6 +655,35 @@ class TestErrosDefinitivos:
         assert len(servidor_http.requisicoes) == 1
         on_retentativa.assert_not_called()
 
+    def test_traduz_api_response_validation_error_do_sdk_para_llm_error_sem_retentar(
+        self,
+        servidor_http: ServidorMockLLM,
+        mocker: MockerFixture,
+    ) -> None:
+        import httpx2 as httpx
+        from openai import APIResponseValidationError
+
+        on_retentativa = mocker.Mock()
+        client = OpenAILLMClient(
+            **(_PARAMETROS_PADRAO | {"max_tentativas": 3}),
+            base_url=servidor_http.base_url,
+            on_retentativa=on_retentativa,
+        )
+        resposta_http = httpx.Response(
+            200,
+            request=httpx.Request("POST", f"{servidor_http.base_url}/chat/completions"),
+        )
+        mocker.patch.object(
+            client._sdk_client.chat.completions,
+            "create",
+            side_effect=APIResponseValidationError(resposta_http, body=None),
+        )
+
+        with pytest.raises(LLMError):
+            client.completar("sys", "usr")
+
+        on_retentativa.assert_not_called()
+
 
 class TestSSL:
     def test_https_autoassinado_aceito_quando_verify_ssl_false(
