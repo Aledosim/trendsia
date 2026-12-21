@@ -153,3 +153,33 @@ class TestValidacaoParametros:
         with pytest.raises(ValueError, match="model"):
             OpenAILLMClient(**params)
 
+
+class TestGerenciamentoDeRecursos:
+    def test_close_fecha_cliente_sdk_e_pool_http_de_forma_idempotente(self) -> None:
+        client = OpenAILLMClient(**_PARAMETROS_PADRAO)
+        assert not client._sdk_client._client.is_closed
+
+        client.close()
+        assert client._sdk_client._client.is_closed
+
+        # Chamadas repetidas a close() não devem falhar.
+        client.close()
+        assert client._sdk_client._client.is_closed
+
+    def test_suporta_context_manager_fechando_ao_sair_do_bloco(self) -> None:
+        with OpenAILLMClient(**_PARAMETROS_PADRAO) as client:
+            assert isinstance(client, OpenAILLMClient)
+            assert not client._sdk_client._client.is_closed
+
+        assert client._sdk_client._client.is_closed
+
+    def test_context_manager_fecha_cliente_mesmo_em_caso_de_excecao(self) -> None:
+        client = OpenAILLMClient(**_PARAMETROS_PADRAO)
+
+        with pytest.raises(RuntimeError, match="falha simulada"):
+            with client:
+                raise RuntimeError("falha simulada")
+
+        assert client._sdk_client._client.is_closed
+
+

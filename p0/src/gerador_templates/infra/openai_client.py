@@ -5,6 +5,8 @@ import math
 import ssl
 import time
 from collections.abc import Callable
+from types import TracebackType
+from typing import Self
 from urllib.parse import urlparse
 
 from openai import (
@@ -157,6 +159,21 @@ class OpenAILLMClient:
             max_retries=0,
             http_client=http_client,
         )
+
+    def close(self) -> None:
+        """Fecha o cliente SDK e o pool de conexões HTTP subjacente."""
+        self._sdk_client.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
+        self.close()
 
     def completar(self, system_prompt: str, user_prompt: str) -> str:
         """Envia prompts à LLM e retorna a resposta bruta, notificando eventuais retentativas."""
