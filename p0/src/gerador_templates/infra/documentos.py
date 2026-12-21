@@ -61,6 +61,11 @@ class _SegmentoTextoRun:
 
 
 def _validar_max_amostras(valor: object) -> int:
+    """Valida que `max_amostras` é um inteiro estritamente positivo.
+
+    Rejeita `bool` explicitamente (subclasse de `int` em Python) antes de validar
+    que o valor é maior que zero.
+    """
     if isinstance(valor, bool) or not isinstance(valor, int):
         raise TypeError("max_amostras deve ser um número inteiro.")
     if valor <= 0:
@@ -69,6 +74,12 @@ def _validar_max_amostras(valor: object) -> int:
 
 
 def _validar_nome_coluna(valor: object) -> str:
+    """Valida e normaliza um nome de coluna para uso como variável Jinja em `{{ Coluna }}`.
+
+    Remove espaços nas extremidades e verifica sequencialmente: tipo textual,
+    não vazio, ausência de espaços internos, restrição ASCII, identificador
+    Python válido e ausência de conflito com palavras reservadas do Python/Jinja.
+    """
     if not isinstance(valor, str):
         raise DocumentoError("Nome de coluna deve ser um texto válido.")
     nome = valor.strip()
@@ -86,7 +97,11 @@ def _validar_nome_coluna(valor: object) -> str:
 
 
 def validar_colunas(colunas_brutas: Iterable[object]) -> tuple[str, ...]:
-    """Valida e normaliza os nomes das colunas do cabeçalho da planilha."""
+    """Valida e normaliza os nomes das colunas do cabeçalho da planilha.
+
+    Percorre cada célula do cabeçalho aplicando `_validar_nome_coluna`, garante
+    unicidade com um conjunto de nomes já vistos e rejeita cabeçalhos vazios.
+    """
     colunas: list[str] = []
     vistas: set[str] = set()
     for bruto in colunas_brutas:
@@ -102,17 +117,25 @@ def validar_colunas(colunas_brutas: Iterable[object]) -> tuple[str, ...]:
 
 
 def _eh_caractere_palavra(caractere: str) -> bool:
+    """Indica se um único caractere pertence à classe de palavra (`\\w`)."""
     return bool(_REGEX_CARACTERE_PALAVRA.fullmatch(caractere))
 
 
 def _formatar_placeholder(coluna: str) -> str:
+    """Formata o nome validado da coluna na sintaxe de expressão Jinja (`{{ Coluna }}`)."""
     return "{{ " + coluna + " }}"
 
 
 def _compilar_regex_e_normalizar_mapeamento(
     mapeamento: Mapping[str, str],
 ) -> tuple[re.Pattern[str], dict[str, str]]:
-    """Valida/normaliza colunas do mapeamento e compila a regex única de substituição."""
+    """Valida/normaliza colunas do mapeamento e compila a regex única de substituição.
+
+    Algoritmo: valida trechos não vazios e normaliza os nomes de coluna; em seguida
+    ordena os trechos por comprimento decrescente, envolve cada extremidade de
+    palavra com fronteiras `(?<!\\w)`/`(?!\\w)` e une tudo com `|` para evitar
+    casamentos parciais ou reprocessamento em cascata.
+    """
     if not mapeamento:
         raise DocumentoError("O mapeamento de substituição não pode ser vazio.")
 
@@ -145,7 +168,11 @@ def _compilar_regex_e_normalizar_mapeamento(
 
 
 def substituir_trechos_texto(texto: str, mapeamento: Mapping[str, str]) -> str:
-    """Substitui trechos exatos no texto por placeholders {{ Coluna }} em passagem única."""
+    """Substitui trechos exatos no texto por placeholders {{ Coluna }} em passagem única.
+
+    Compila a regex combinada via `_compilar_regex_e_normalizar_mapeamento` e
+    troca cada ocorrência encontrada pelo placeholder da coluna correspondente.
+    """
     padrao, mapeamento_normalizado = _compilar_regex_e_normalizar_mapeamento(mapeamento)
     return padrao.sub(
         lambda match: _formatar_placeholder(mapeamento_normalizado[match.group(0)]),
@@ -154,6 +181,11 @@ def substituir_trechos_texto(texto: str, mapeamento: Mapping[str, str]) -> str:
 
 
 def _iterar_paragrafos_tabela(tabela: Table, celulas_vistas: set[object]) -> Iterable[Paragraph]:
+    """Itera os parágrafos de uma tabela e suas subtabelas sem repetir células mescladas.
+
+    Percorre linhas e células usando o elemento XML `<w:tc>` em `celulas_vistas`
+    para deduplicar células mescladas e desce recursivamente em `celula.tables`.
+    """
     for linha in tabela.rows:
         for celula in linha.cells:
             # `_Cell._tc` (Table Cell) é o atributo interno do python-docx que aponta
@@ -171,6 +203,11 @@ def _iterar_paragrafos_tabela(tabela: Table, celulas_vistas: set[object]) -> Ite
 
 
 def _iterar_todos_paragrafos(documento: DocxDocument) -> Iterable[Paragraph]:
+    """Produz todos os parágrafos do corpo do `.docx` e de suas tabelas.
+
+    Emite primeiro `documento.paragraphs` e em seguida delega cada tabela de
+    nível superior a `_iterar_paragrafos_tabela`, compartilhando `celulas_vistas`.
+    """
     yield from documento.paragraphs
     celulas_vistas: set[object] = set()
     for tabela in documento.tables:
@@ -178,6 +215,12 @@ def _iterar_todos_paragrafos(documento: DocxDocument) -> Iterable[Paragraph]:
 
 
 def _definir_texto_w_t(elemento: object, texto: str) -> None:
+    """Atualiza o texto de um nó `<w:t>` mantendo o atributo `xml:space` coerente.
+
+    Define `elemento.text` e acrescenta `xml:space="preserve"` quando há espaços
+    nas extremidades para que o Word não os descarte; remove o atributo caso
+    contrário.
+    """
     elemento.text = texto  # type: ignore[attr-defined]
     if texto != texto.strip():
         elemento.set(_ATTR_XML_SPACE, "preserve")  # type: ignore[attr-defined]
@@ -186,6 +229,12 @@ def _definir_texto_w_t(elemento: object, texto: str) -> None:
 
 
 def _substituir_elemento_por_w_t(elemento: object, texto: str) -> None:
+    """Converte ou remove um nó não-`<w:t>` (como `<w:tab>` ou `<w:br>`) após corte parcial.
+
+    Quando o novo texto está vazio (nó consumido por um match entre segmentos),
+    remove o elemento do run pai; caso contrário, cria um `<w:t>` com o texto
+    restante e substitui o nó original na mesma posição do XML.
+    """
     pai = elemento.getparent()  # type: ignore[attr-defined]
     if pai is None:
         return
@@ -198,6 +247,7 @@ def _substituir_elemento_por_w_t(elemento: object, texto: str) -> None:
 
 
 def _atualizar_segmento(segmento: _SegmentoTextoRun, texto: str) -> None:
+    """Aplica o novo texto a um segmento conforme seu tipo XML (`<w:t>` ou especial)."""
     if segmento.eh_texto_w_t:
         _definir_texto_w_t(segmento.elemento, texto)
     else:
@@ -205,6 +255,12 @@ def _atualizar_segmento(segmento: _SegmentoTextoRun, texto: str) -> None:
 
 
 def _coletar_segmentos_paragrafo(runs: Sequence[Run]) -> tuple[str, list[_SegmentoTextoRun]]:
+    """Mapeia cada nó XML textual dos runs para intervalos contínuos `[inicio, fim)`.
+
+    Percorre os runs em ordem e consulta os filhos textuais via XPath
+    (`w:br | w:cr | w:noBreakHyphen | w:ptab | w:t | w:tab`), ignorando nós
+    vazios e acumulando o texto concatenado e o índice de posições no parágrafo.
+    """
     segmentos: list[_SegmentoTextoRun] = []
     partes_texto: list[str] = []
     cursor = 0
@@ -233,6 +289,7 @@ def _encontrar_segmento_do_caractere(
     segmentos: list[_SegmentoTextoRun],
     pos_caractere: int,
 ) -> _SegmentoTextoRun:
+    """Localiza o segmento cujo intervalo `[inicio, fim)` contém `pos_caractere`."""
     for segmento in segmentos:
         if segmento.inicio <= pos_caractere < segmento.fim:
             return segmento
@@ -240,7 +297,11 @@ def _encontrar_segmento_do_caractere(
 
 
 def _coletar_runs_incluindo_hyperlinks(paragrafo: Paragraph) -> list[Run]:
-    """Coleta runs diretos do parágrafo e runs dentro de `<w:hyperlink>` na ordem do texto."""
+    """Coleta runs diretos do parágrafo e runs dentro de `<w:hyperlink>` na ordem do texto.
+
+    Itera `paragrafo.iter_inner_content()` expandindo cada `Hyperlink` para seus
+    `runs` internos e anexando diretamente os demais itens (`Run`).
+    """
     runs: list[Run] = []
     for item in paragrafo.iter_inner_content():
         if isinstance(item, Hyperlink):
@@ -255,6 +316,16 @@ def _substituir_em_paragrafo(
     padrao: re.Pattern[str],
     mapeamento: Mapping[str, str],
 ) -> None:
+    """Substitui ocorrências de `padrao` nos nós textuais do parágrafo preservando formatação.
+
+    Algoritmo:
+    1. Coleta os runs diretos e de hyperlinks, construindo o texto linear e os
+       segmentos XML correspondentes.
+    2. Executa `padrao.finditer` sobre o texto completo do parágrafo.
+    3. Percorre os matches em ordem reversa para manter válidos os offsets dos
+       segmentos ainda não editados, trocando apenas os nós textuais atingidos
+       sem apagar elementos irmãos no run (como `<w:drawing>` ou `<w:br>`).
+    """
     runs = _coletar_runs_incluindo_hyperlinks(paragrafo)
     if not runs:
         return
@@ -315,6 +386,7 @@ def _substituir_em_paragrafo(
 
 
 def _validar_arquivo_legivel(caminho: Path, descricao: str) -> None:
+    """Garante que `caminho` aponta para um arquivo existente e não para um diretório."""
     if caminho.is_dir():
         raise DocumentoError(f"O caminho informado para {descricao} é um diretório: {caminho}")
     if not caminho.is_file():
@@ -322,6 +394,7 @@ def _validar_arquivo_legivel(caminho: Path, descricao: str) -> None:
 
 
 def _abrir_docx(caminho: Path, descricao: str) -> DocxDocument:
+    """Valida e abre um arquivo `.docx`, traduzindo falhas de leitura para `DocumentoError`."""
     _validar_arquivo_legivel(caminho, descricao)
     try:
         return Document(str(caminho))
