@@ -129,3 +129,8 @@ class TestValidacaoParametros:
     def test_rejeita_on_retentativa_nao_chamavel(self, on_retentativa: Any) -> None:
         with pytest.raises(TypeError, match="on_retentativa"):
             OpenAILLMClient(**_PARAMETROS_PADRAO, on_retentativa=on_retentativa)
+
+    @pytest.mark.parametrize("verify_ssl", ["false", "true", 0, 1, None, object()])
+    def test_rejeita_verify_ssl_tipo_invalido(self, verify_ssl: Any) -> None:
+        with pytest.raises(TypeError, match="verify_ssl"):
+            OpenAILLMClient(**_PARAMETROS_PADRAO, verify_ssl=verify_ssl)
