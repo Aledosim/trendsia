@@ -846,6 +846,60 @@ class TestValidacaoSemantica:
                 _COLUNAS_PADRAO,
             )
 
+    @pytest.mark.parametrize(
+        ("texto_base", "resposta_bruta", "colunas"),
+        [
+            (
+                "Prezada Maria Silva, bom dia.",
+                '{"Maria Silva": "Nome_Responsavel", "Maria": "Nome_Aluno"}',
+                ("Nome_Responsavel", "Nome_Aluno"),
+            ),
+            (
+                "Prezada Maria Silva, bom dia.",
+                '{"Maria Silva": "Nome_Responsavel", "Silva": "Sobrenome"}',
+                ("Nome_Responsavel", "Sobrenome"),
+            ),
+            (
+                "Data de entrega: 15/09/2026.",
+                '{"15/09/2026": "Data_Entrega", "09": "Mes"}',
+                ("Data_Entrega", "Mes"),
+            ),
+            (
+                "Aluna Maria Silva Gomes.",
+                '{"Maria Silva": "Col_A", "Silva Gomes": "Col_B"}',
+                ("Col_A", "Col_B"),
+            ),
+        ],
+    )
+    def test_rejeita_trecho_sombreado_por_trecho_maior_ou_sobreposto(
+        self,
+        validador: ValidadorMapeamentoJSON,
+        texto_base: str,
+        resposta_bruta: str,
+        colunas: tuple[str, ...],
+    ) -> None:
+        with pytest.raises(ValidacaoMapeamentoError):
+            validador.validar(resposta_bruta, texto_base, colunas)
+
+    def test_aceita_trecho_menor_quando_tambem_possui_ocorrencia_nao_sombreada(
+        self,
+        validador: ValidadorMapeamentoJSON,
+    ) -> None:
+        texto = "Prezada Maria Silva, a aluna Maria tirou 10."
+        colunas = ("Nome_Responsavel", "Nome_Aluno")
+        esperado = {
+            "Maria Silva": "Nome_Responsavel",
+            "Maria": "Nome_Aluno",
+        }
+
+        resultado = validador.validar(
+            json.dumps(esperado, ensure_ascii=False),
+            texto,
+            colunas,
+        )
+
+        assert resultado == esperado
+
 
 class TestMensagensDeErroParaRetentativa:
     def test_erro_de_coluna_inexistente_inclui_nome_da_coluna_invalida_e_colunas_validas(
@@ -916,3 +970,16 @@ class TestMensagensDeErroParaRetentativa:
 
         mensagem = str(exc_info.value).lower()
         assert "vazio" in mensagem or "campo" in mensagem or "mapeamento" in mensagem
+
+    def test_erro_de_trecho_sombreado_inclui_trecho_nao_substituivel(
+        self,
+        validador: ValidadorMapeamentoJSON,
+    ) -> None:
+        texto = "Prezada Maria Silva, bom dia."
+        resposta = '{"Maria Silva": "Nome_Responsavel", "Maria": "Nome_Aluno"}'
+
+        with pytest.raises(ValidacaoMapeamentoError) as exc_info:
+            validador.validar(resposta, texto, ("Nome_Responsavel", "Nome_Aluno"))
+
+        assert "Maria" in str(exc_info.value)
+

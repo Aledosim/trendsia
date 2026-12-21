@@ -229,6 +229,13 @@ def _validar_coluna(
     return coluna
 
 
+def _montar_padrao_trecho(trecho: str) -> str:
+    """Constrói a subexpressão regex literal para `trecho` com fronteiras `(?<!\\w)`/`(?!\\w)`."""
+    prefixo = r"(?<!\w)" if _REGEX_CARACTERE_PALAVRA.fullmatch(trecho[0]) else ""
+    sufixo = r"(?!\w)" if _REGEX_CARACTERE_PALAVRA.fullmatch(trecho[-1]) else ""
+    return f"{prefixo}{re.escape(trecho)}{sufixo}"
+
+
 def _trecho_existe_no_texto(trecho: str, texto_base: str) -> bool:
     """Verifica se `trecho` ocorre em `texto_base` respeitando fronteiras de palavra.
 
@@ -237,10 +244,33 @@ def _trecho_existe_no_texto(trecho: str, texto_base: str) -> bool:
     """
     if not trecho:
         return False
-    prefixo = r"(?<!\w)" if _REGEX_CARACTERE_PALAVRA.fullmatch(trecho[0]) else ""
-    sufixo = r"(?!\w)" if _REGEX_CARACTERE_PALAVRA.fullmatch(trecho[-1]) else ""
-    padrao = re.compile(f"{prefixo}{re.escape(trecho)}{sufixo}")
+    padrao = re.compile(_montar_padrao_trecho(trecho))
     return padrao.search(texto_base) is not None
+
+
+def _validar_trechos_nao_sombreados(mapeamento: dict[str, str], texto_base: str) -> None:
+    """Garante que nenhum trecho do mapeamento seja completamente sombreado na passagem única.
+
+    Simula a mesma regex combinada (ordenada por comprimento decrescente) usada
+    em `infra/documentos.py` e rejeita trechos que nunca chegam a casar por
+    estarem contidos ou sobrepostos por outro trecho vencedor.
+    """
+    if len(mapeamento) <= 1:
+        return
+
+    partes = [
+        _montar_padrao_trecho(trecho)
+        for trecho in sorted(mapeamento.keys(), key=len, reverse=True)
+    ]
+    padrao_combinado = re.compile("|".join(partes))
+    trechos_casados = {match.group(0) for match in padrao_combinado.finditer(texto_base)}
+    trechos_sombreados = [trecho for trecho in mapeamento if trecho not in trechos_casados]
+    if trechos_sombreados:
+        sombreados_fmt = ", ".join(f"'{trecho}'" for trecho in trechos_sombreados)
+        raise ValidacaoMapeamentoError(
+            f"Trecho(s) {sombreados_fmt} sombreado(s) ou sobreposto(s) por outro trecho do "
+            "mapeamento e não podem ser substituídos."
+        )
 
 
 class ValidadorMapeamentoJSON:
@@ -274,4 +304,5 @@ class ValidadorMapeamentoJSON:
                 )
             mapeamento[trecho] = coluna
 
+        _validar_trechos_nao_sombreados(mapeamento, texto_base)
         return mapeamento
