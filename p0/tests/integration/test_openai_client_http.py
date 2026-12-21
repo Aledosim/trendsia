@@ -622,6 +622,39 @@ class TestErrosDefinitivos:
         assert str(status_code) in str(exc_info.value)
         assert "Request rejected" in str(exc_info.value)
 
+    @pytest.mark.parametrize(
+        ("corpo", "content_type"),
+        [
+            ("<html><body>Portal de login</body></html>", "text/html; charset=utf-8"),
+            ("{json-malformado", "application/json"),
+            ("[]", "application/json"),
+            ('"apenas-texto"', "application/json"),
+            ('{"choices": "abc"}', "application/json"),
+            ('{"choices": [{}]}', "application/json"),
+            ('{"choices": [{"message": {"content": 123}}]}', "application/json"),
+        ],
+    )
+    def test_nao_retenta_resposta_200_nao_json_ou_formato_inesperado(
+        self,
+        servidor_http: ServidorMockLLM,
+        mocker: MockerFixture,
+        corpo: str,
+        content_type: str,
+    ) -> None:
+        servidor_http.enfileirar_resposta_bruta(200, corpo, content_type=content_type)
+        on_retentativa = mocker.Mock()
+        client = OpenAILLMClient(
+            **(_PARAMETROS_PADRAO | {"max_tentativas": 3}),
+            base_url=servidor_http.base_url,
+            on_retentativa=on_retentativa,
+        )
+
+        with pytest.raises(LLMError):
+            client.completar("sys", "usr")
+
+        assert len(servidor_http.requisicoes) == 1
+        on_retentativa.assert_not_called()
+
 
 class TestSSL:
     def test_https_autoassinado_aceito_quando_verify_ssl_false(

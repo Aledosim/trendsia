@@ -1,5 +1,6 @@
 """Adaptador de infraestrutura para provedores de LLM compatíveis com a API OpenAI."""
 
+import json
 import math
 import ssl
 import time
@@ -160,12 +161,30 @@ class OpenAILLMClient:
             raise LLMError(
                 f"A requisição foi rejeitada pelo serviço de LLM (HTTP {exc.status_code}): {exc.message}"
             ) from exc
+        except json.JSONDecodeError as exc:
+            raise LLMError(
+                "A LLM retornou uma resposta inválida (JSON malformado)."
+            ) from exc
 
-        if not resposta.choices:
+        if not hasattr(resposta, "choices"):
+            raise LLMError("A LLM retornou uma resposta em formato inesperado.")
+
+        choices = resposta.choices
+        if not choices:
             raise LLMError("A LLM retornou uma resposta vazia (sem opções geradas).")
+        if not isinstance(choices, list):
+            raise LLMError("A LLM retornou uma resposta em formato inesperado (choices inválido).")
 
-        conteudo = resposta.choices[0].message.content
-        if conteudo is None or conteudo.strip() == "":
+        mensagem = getattr(choices[0], "message", None)
+        if mensagem is None or not hasattr(mensagem, "content"):
+            raise LLMError("A LLM retornou uma resposta em formato inesperado (mensagem ausente).")
+
+        conteudo = mensagem.content
+        if conteudo is None:
+            raise LLMError("A LLM retornou uma resposta vazia.")
+        if not isinstance(conteudo, str):
+            raise LLMError("A LLM retornou uma resposta em formato inesperado (conteúdo inválido).")
+        if conteudo.strip() == "":
             raise LLMError("A LLM retornou uma resposta vazia.")
 
         return conteudo
