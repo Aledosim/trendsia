@@ -1049,6 +1049,109 @@ class TestSalvarTemplate:
         )
         assert doc_renderizado.tables[0].cell(0, 1).text == "financeiro@cliente.com"
 
+    def test_preserva_drawing_no_mesmo_run_ao_substituir_trecho(
+        self,
+        tmp_path: Path,
+        repo: RepositorioDocumentosLocal,
+    ) -> None:
+        entrada = tmp_path / "run_com_drawing.docx"
+        saida = tmp_path / "template_drawing.docx"
+
+        doc = Document()
+        paragrafo = doc.add_paragraph()
+        run = paragrafo.add_run("Logo Maria")
+        run._r.append(OxmlElement("w:drawing"))
+        doc.save(str(entrada))
+
+        repo.salvar_template(entrada, {"Maria": "Nome"}, saida)
+
+        doc_saida = Document(str(saida))
+        assert [p.text for p in doc_saida.paragraphs] == ["Logo {{ Nome }}"]
+        assert doc_saida.paragraphs[0].runs[0]._r.findall(qn("w:drawing"))
+
+    def test_preserva_quebra_de_pagina_no_mesmo_run_ao_substituir_trecho(
+        self,
+        tmp_path: Path,
+        repo: RepositorioDocumentosLocal,
+    ) -> None:
+        entrada = tmp_path / "run_com_quebra.docx"
+        saida = tmp_path / "template_quebra.docx"
+        renderizado = tmp_path / "renderizado_quebra.docx"
+
+        doc = Document()
+        paragrafo = doc.add_paragraph()
+        run = paragrafo.add_run("Página 1 ")
+        br = OxmlElement("w:br")
+        br.set(qn("w:type"), "page")
+        run._r.append(br)
+        t_final = OxmlElement("w:t")
+        t_final.text = "Maria"
+        run._r.append(t_final)
+        doc.save(str(entrada))
+
+        repo.salvar_template(entrada, {"Maria": "Nome"}, saida)
+
+        doc_saida = Document(str(saida))
+        run_saida = doc_saida.paragraphs[0].runs[0]
+        assert run_saida.text == "Página 1 {{ Nome }}"
+        quebras = run_saida._r.findall(qn("w:br"))
+        assert len(quebras) == 1
+        assert quebras[0].get(qn("w:type")) == "page"
+
+        doc_renderizado = renderizar_docxtpl(saida, {"Nome": "Ana"}, renderizado)
+        assert [p.text for p in doc_renderizado.paragraphs] == ["Página 1 Ana"]
+        assert len(doc_renderizado.paragraphs[0].runs[0]._r.findall(qn("w:br"))) == 1
+
+    def test_preserva_tab_no_mesmo_run_entre_dois_trechos_t(
+        self,
+        tmp_path: Path,
+        repo: RepositorioDocumentosLocal,
+    ) -> None:
+        entrada = tmp_path / "run_com_tab.docx"
+        saida = tmp_path / "template_tab.docx"
+
+        doc = Document()
+        paragrafo = doc.add_paragraph()
+        run = paragrafo.add_run("Nome:")
+        run._r.append(OxmlElement("w:tab"))
+        t_valor = OxmlElement("w:t")
+        t_valor.text = "Maria Silva"
+        run._r.append(t_valor)
+        doc.save(str(entrada))
+
+        repo.salvar_template(entrada, {"Maria Silva": "Nome_Aluno"}, saida)
+
+        doc_saida = Document(str(saida))
+        run_saida = doc_saida.paragraphs[0].runs[0]
+        assert run_saida.text == "Nome:\t{{ Nome_Aluno }}"
+        assert len(run_saida._r.findall(qn("w:tab"))) == 1
+
+    def test_preserva_quebra_de_pagina_em_substituicao_entre_multiplos_runs(
+        self,
+        tmp_path: Path,
+        repo: RepositorioDocumentosLocal,
+    ) -> None:
+        entrada = tmp_path / "multirun_com_quebra.docx"
+        saida = tmp_path / "template_multirun_quebra.docx"
+
+        doc = Document()
+        paragrafo = doc.add_paragraph()
+        paragrafo.add_run("Aluna Maria ")
+        run_meio = paragrafo.add_run("Sil")
+        br = OxmlElement("w:br")
+        br.set(qn("w:type"), "page")
+        run_meio._r.append(br)
+        paragrafo.add_run("va fim")
+        doc.save(str(entrada))
+
+        repo.salvar_template(entrada, {"Maria Silva": "Nome_Aluno"}, saida)
+
+        doc_saida = Document(str(saida))
+        assert [p.text for p in doc_saida.paragraphs] == ["Aluna {{ Nome_Aluno }} fim"]
+        quebras_restantes = doc_saida.paragraphs[0]._p.findall(f".//{qn('w:br')}")
+        assert len(quebras_restantes) == 1
+        assert quebras_restantes[0].get(qn("w:type")) == "page"
+
 
 class TestCompatibilidadeDocxTplEFixtures:
     def test_gera_template_identico_ao_docx_esperado_das_fixtures(

@@ -11,6 +11,8 @@ from zipfile import BadZipFile
 from docx import Document
 from docx.document import Document as DocxDocument
 from docx.opc.exceptions import PackageNotFoundError
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from docx.table import Table
 from docx.text.hyperlink import Hyperlink
 from docx.text.paragraph import Paragraph
@@ -24,6 +26,9 @@ from gerador_templates.nucleo.erros import DocumentoError
 
 _PALAVRAS_RESERVADAS_JINJA = frozenset({"true", "false", "none", "self"})
 _REGEX_CARACTERE_PALAVRA = re.compile(r"\w")
+_TAG_W_T = qn("w:t")
+_ATTR_XML_SPACE = qn("xml:space")
+_XPATH_CONTEUDO_TEXTUAL_RUN = "w:br | w:cr | w:noBreakHyphen | w:ptab | w:t | w:tab"
 _ERROS_LEITURA_DOCX = (
     PackageNotFoundError,
     BadZipFile,
@@ -45,12 +50,14 @@ _ERROS_LEITURA_XLSX = (
 
 
 @dataclass(frozen=True)
-class _FaixaRun:
-    """Intervalo de índices [inicio, fim) que um run ocupa no texto do parágrafo."""
+class _SegmentoTextoRun:
+    """Intervalo de índices [inicio, fim) que um nó textual ocupa no texto do parágrafo."""
 
     indice: int
     inicio: int
     fim: int
+    elemento: object
+    eh_texto_w_t: bool
 
 
 def _validar_max_amostras(valor: object) -> int:
@@ -170,21 +177,66 @@ def _iterar_todos_paragrafos(documento: DocxDocument) -> Iterable[Paragraph]:
         yield from _iterar_paragrafos_tabela(tabela, celulas_vistas)
 
 
-def _mapear_faixas_runs(runs: Sequence[Run]) -> list[_FaixaRun]:
-    faixas: list[_FaixaRun] = []
+def _definir_texto_w_t(elemento: object, texto: str) -> None:
+    elemento.text = texto  # type: ignore[attr-defined]
+    if texto != texto.strip():
+        elemento.set(_ATTR_XML_SPACE, "preserve")  # type: ignore[attr-defined]
+    elif _ATTR_XML_SPACE in elemento.attrib:  # type: ignore[attr-defined]
+        del elemento.attrib[_ATTR_XML_SPACE]  # type: ignore[attr-defined]
+
+
+def _substituir_elemento_por_w_t(elemento: object, texto: str) -> None:
+    pai = elemento.getparent()  # type: ignore[attr-defined]
+    if pai is None:
+        return
+    if not texto:
+        pai.remove(elemento)
+        return
+    novo_t = OxmlElement("w:t")
+    _definir_texto_w_t(novo_t, texto)
+    pai.replace(elemento, novo_t)
+
+
+def _atualizar_segmento(segmento: _SegmentoTextoRun, texto: str) -> None:
+    if segmento.eh_texto_w_t:
+        _definir_texto_w_t(segmento.elemento, texto)
+    else:
+        _substituir_elemento_por_w_t(segmento.elemento, texto)
+
+
+def _coletar_segmentos_paragrafo(runs: Sequence[Run]) -> tuple[str, list[_SegmentoTextoRun]]:
+    segmentos: list[_SegmentoTextoRun] = []
+    partes_texto: list[str] = []
     cursor = 0
-    for indice, run in enumerate(runs):
-        fim = cursor + len(run.text)
-        faixas.append(_FaixaRun(indice=indice, inicio=cursor, fim=fim))
-        cursor = fim
-    return faixas
+    for run in runs:
+        for elemento in run._r.xpath(_XPATH_CONTEUDO_TEXTUAL_RUN):
+            eh_w_t = elemento.tag == _TAG_W_T
+            texto_elem = (elemento.text or "") if eh_w_t else str(elemento)
+            if not texto_elem:
+                continue
+            fim = cursor + len(texto_elem)
+            segmentos.append(
+                _SegmentoTextoRun(
+                    indice=len(segmentos),
+                    inicio=cursor,
+                    fim=fim,
+                    elemento=elemento,
+                    eh_texto_w_t=eh_w_t,
+                )
+            )
+            partes_texto.append(texto_elem)
+            cursor = fim
+    return "".join(partes_texto), segmentos
 
 
-def _encontrar_faixa_do_caractere(faixas: list[_FaixaRun], pos_caractere: int) -> _FaixaRun:
-    for faixa in faixas:
-        if faixa.inicio <= pos_caractere < faixa.fim:
-            return faixa
-    raise AssertionError(f"Posição de caractere {pos_caractere} fora das faixas de runs.")
+def _encontrar_segmento_do_caractere(
+    segmentos: list[_SegmentoTextoRun],
+    pos_caractere: int,
+) -> _SegmentoTextoRun:
+    for segmento in segmentos:
+        if segmento.inicio <= pos_caractere < segmento.fim:
+            return segmento
+    raise AssertionError(f"Posição de caractere {pos_caractere} fora dos segmentos de texto.")
 
 
 def _coletar_runs_incluindo_hyperlinks(paragrafo: Paragraph) -> list[Run]:
@@ -207,12 +259,10 @@ def _substituir_em_paragrafo(
     if not runs:
         return
 
-    texto_completo = "".join(run.text for run in runs)
+    texto_completo, segmentos = _coletar_segmentos_paragrafo(runs)
     matches = list(padrao.finditer(texto_completo))
     if not matches:
         return
-
-    faixas = _mapear_faixas_runs(runs)
 
     # Percorremos os matches de trás para frente (do fim do parágrafo para o início)
     # para que a alteração de comprimento em um match não desloque os índices dos
@@ -220,32 +270,48 @@ def _substituir_em_paragrafo(
     for match in reversed(matches):
         placeholder = _formatar_placeholder(mapeamento[match.group(0)])
 
-        # Encontra a faixa onde começa e onde termina o trecho encontrado pela regex
+        # Encontra o segmento onde começa e onde termina o trecho encontrado pela regex
         # (`match.end() - 1` aponta para o último caractere incluído no match).
-        faixa_inicio = _encontrar_faixa_do_caractere(faixas, match.start())
-        faixa_fim = _encontrar_faixa_do_caractere(faixas, match.end() - 1)
+        seg_inicio = _encontrar_segmento_do_caractere(segmentos, match.start())
+        seg_fim = _encontrar_segmento_do_caractere(segmentos, match.end() - 1)
 
-        # Converte os índices globais do parágrafo para offsets relativos ao run correspondente.
-        corte_inicio = match.start() - faixa_inicio.inicio
-        corte_fim = match.end() - faixa_fim.inicio
+        # Converte os índices globais do parágrafo para offsets relativos ao segmento correspondente.
+        corte_inicio = match.start() - seg_inicio.inicio
+        corte_fim = match.end() - seg_fim.inicio
 
-        # Quando o match está em um único run, apenas substitui o trecho entre corte_inicio e corte_fim.
-        if faixa_inicio.indice == faixa_fim.indice:
-            run = runs[faixa_inicio.indice]
-            run.text = run.text[:corte_inicio] + placeholder + run.text[corte_fim:]
+        # Quando o match está em um único segmento, preserva todos os elementos irmãos no XML
+        # (ex.: <w:drawing>, <w:br w:type="page"/>, <w:tab/>).
+        if seg_inicio.indice == seg_fim.indice:
+            texto_atual = (
+                (seg_inicio.elemento.text or "")
+                if seg_inicio.eh_texto_w_t
+                else str(seg_inicio.elemento)
+            )
+            _atualizar_segmento(
+                seg_inicio,
+                texto_atual[:corte_inicio] + placeholder + texto_atual[corte_fim:],
+            )
         else:
-            # Para runs diferentes, mantém o trecho anterior ao match (intervalo [:corte_inicio])
-            # colocando o placeholder em seguida no run_inicial (herdando sua formatação).
-            # Limpa os runs intermediários (com índice idx_meio) e mantém o trecho após o match
-            # (intervalo [corte_fim:]), que está em run_final.
-            run_inicial = runs[faixa_inicio.indice]
-            run_inicial.text = run_inicial.text[:corte_inicio] + placeholder
+            # Para segmentos diferentes, mantém o trecho anterior ao match ([:corte_inicio])
+            # colocando o placeholder no segmento inicial (herdando a formatação do run).
+            # Esvazia os segmentos intermediários preservando nós não textuais dos runs e
+            # mantém o trecho posterior ([corte_fim:]) no segmento final.
+            texto_inicio = (
+                (seg_inicio.elemento.text or "")
+                if seg_inicio.eh_texto_w_t
+                else str(seg_inicio.elemento)
+            )
+            _atualizar_segmento(seg_inicio, texto_inicio[:corte_inicio] + placeholder)
 
-            for idx_meio in range(faixa_inicio.indice + 1, faixa_fim.indice):
-                runs[idx_meio].text = ""
+            for idx_meio in range(seg_inicio.indice + 1, seg_fim.indice):
+                _atualizar_segmento(segmentos[idx_meio], "")
 
-            run_final = runs[faixa_fim.indice]
-            run_final.text = run_final.text[corte_fim:]
+            texto_fim = (
+                (seg_fim.elemento.text or "")
+                if seg_fim.eh_texto_w_t
+                else str(seg_fim.elemento)
+            )
+            _atualizar_segmento(seg_fim, texto_fim[corte_fim:])
 
 
 def _validar_arquivo_legivel(caminho: Path, descricao: str) -> None:
