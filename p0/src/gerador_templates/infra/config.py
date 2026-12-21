@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from dotenv import dotenv_values
+from dotenv.variables import parse_variables
 
 from gerador_templates.nucleo.erros import ConfiguracaoError
 
@@ -30,7 +31,21 @@ class ConfiguracaoLLM:
     verify_ssl: bool = _VERIFY_SSL_PADRAO
 
 
-def _carregar_dotenv(caminho_env: Path | None) -> dict[str, str]:
+def _interpolar_valor_dotenv(
+    valor_bruto: str,
+    valores_anteriores: Mapping[str, str],
+    ambiente: Mapping[str, str],
+) -> str:
+    env_interpolacao: dict[str, str | None] = {}
+    env_interpolacao.update(valores_anteriores)
+    env_interpolacao.update(ambiente)
+    return "".join(atom.resolve(env_interpolacao) for atom in parse_variables(valor_bruto))
+
+
+def _carregar_dotenv(
+    caminho_env: Path | None,
+    ambiente: Mapping[str, str],
+) -> dict[str, str]:
     if caminho_env is not None:
         if caminho_env.is_dir():
             raise ConfiguracaoError(f"O caminho .env aponta para um diretório: {caminho_env}")
@@ -43,13 +58,16 @@ def _carregar_dotenv(caminho_env: Path | None) -> dict[str, str]:
             return {}
 
     try:
-        bruto = dotenv_values(alvo, encoding="utf-8", interpolate=True)
+        bruto = dotenv_values(alvo, encoding="utf-8", interpolate=False)
     except (OSError, UnicodeDecodeError) as exc:
         raise ConfiguracaoError(f"Não foi possível ler o arquivo .env '{alvo}': {exc}") from exc
 
     valores: dict[str, str] = {}
     for chave, valor in bruto.items():
-        valores[chave] = valor if valor is not None else ""
+        if valor is None:
+            valores[chave] = ""
+        else:
+            valores[chave] = _interpolar_valor_dotenv(valor, valores, ambiente)
     return valores
 
 
@@ -134,8 +152,8 @@ def carregar_configuracao_llm(
     environ: Mapping[str, str] | None = None,
 ) -> ConfiguracaoLLM:
     """Lê variáveis de ambiente e arquivo .env e retorna uma ConfiguracaoLLM válida."""
-    valores_env = _carregar_dotenv(caminho_env)
     ambiente = os.environ if environ is None else environ
+    valores_env = _carregar_dotenv(caminho_env, ambiente)
 
     erros: list[str] = []
     base_url = ""

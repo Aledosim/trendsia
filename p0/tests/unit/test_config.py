@@ -464,6 +464,38 @@ class TestCarregamentoDeArquivoDotEnv:
         with pytest.raises(ConfiguracaoError, match="LLM_API_KEY"):
             carregar_configuracao_llm(caminho_env=env_obrigatoria_sem_valor, environ={})
 
+    def test_interpolacao_no_dotenv_nao_vaza_variaveis_de_os_environ_quando_environ_e_informado(
+        self,
+        escrever_env: _EscreverEnv,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setenv("SEGREDO_DO_HOST", "valor-vazado-do-processo")
+        arquivo_env = escrever_env(
+            "LLM_BASE_URL=http://localhost:11434/v1\n"
+            "LLM_API_KEY=${SEGREDO_DO_HOST}\n"
+        )
+
+        with pytest.raises(ConfiguracaoError, match="LLM_API_KEY"):
+            carregar_configuracao_llm(caminho_env=arquivo_env, environ={})
+
+    def test_interpolacao_no_dotenv_usa_variaveis_do_proprio_dotenv_e_do_environ_injetado(
+        self,
+        escrever_env: _EscreverEnv,
+    ) -> None:
+        arquivo_env = escrever_env(
+            "HOST_LLM=http://localhost:11434\n"
+            "LLM_BASE_URL=${HOST_LLM}/v1\n"
+            "LLM_API_KEY=${CHAVE_INJETADA}\n"
+        )
+
+        config = carregar_configuracao_llm(
+            caminho_env=arquivo_env,
+            environ={"CHAVE_INJETADA": "chave-do-environ"},
+        )
+
+        assert config.base_url == "http://localhost:11434/v1"
+        assert config.api_key == "chave-do-environ"
+
 
 class TestPrecedenciaECombinacao:
     def test_variavel_de_ambiente_sobrescreve_valor_do_dotenv(
