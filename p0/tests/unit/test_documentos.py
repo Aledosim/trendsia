@@ -132,6 +132,29 @@ class TestSubstituicaoTextoPura:
             "{{ Nome }} comeu banana como analista; {{ Nome }} confirmou."
         )
 
+    @pytest.mark.parametrize(
+        ("texto", "mapeamento", "esperado"),
+        [
+            (
+                "Desconto de 15% à vista e 5% no boleto.",
+                {"5%": "Desconto"},
+                "Desconto de 15% à vista e {{ Desconto }} no boleto.",
+            ),
+            (
+                "Meta -50 ajustada para -5 hoje.",
+                {"-5": "Delta"},
+                "Meta -50 ajustada para {{ Delta }} hoje.",
+            ),
+        ],
+    )
+    def test_respeita_fronteira_de_palavra_em_trecho_com_ponta_nao_alfanumerica(
+        self,
+        texto: str,
+        mapeamento: dict[str, str],
+        esperado: str,
+    ) -> None:
+        assert substituir_trechos_texto(texto, mapeamento) == esperado
+
     def test_substitui_trechos_com_moeda_data_percentual_acentos_e_metacaracteres_regex(
         self,
     ) -> None:

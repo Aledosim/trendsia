@@ -543,6 +543,7 @@ class TestErrosEstruturaisJSON:
         [
             '```python\n{"Maria Silva": "Nome_Responsavel"}\n```',
             '```python {"Maria Silva": "Nome_Responsavel"} ```',
+            '```python 123```',
         ],
     )
     def test_rejeita_cerca_markdown_com_linguagem_nao_json(
@@ -552,6 +553,21 @@ class TestErrosEstruturaisJSON:
     ) -> None:
         with pytest.raises(ValidacaoMapeamentoError):
             validador.validar(resposta_linguagem_invalida, _TEXTO_PADRAO, _COLUNAS_PADRAO)
+
+    @pytest.mark.parametrize(
+        "cerca_linha_unica_sem_objeto",
+        [
+            "```json```",
+            "```json []```",
+        ],
+    )
+    def test_rejeita_cerca_markdown_em_linha_unica_sem_objeto_json(
+        self,
+        validador: ValidadorMapeamentoJSON,
+        cerca_linha_unica_sem_objeto: str,
+    ) -> None:
+        with pytest.raises(ValidacaoMapeamentoError):
+            validador.validar(cerca_linha_unica_sem_objeto, _TEXTO_PADRAO, _COLUNAS_PADRAO)
 
     def test_rejeita_multiplas_cercas_markdown_fora_de_think(
         self,
@@ -630,6 +646,9 @@ class TestErrosEstruturaisJSON:
             '{"Maria Silva": 4.5}',
             '{"Maria Silva": true}',
             '{"Maria Silva": false}',
+            '{"Maria Silva": NaN}',
+            '{"Maria Silva": Infinity}',
+            '{"Maria Silva": -Infinity}',
             '{"Maria Silva": ["Nome_Responsavel"]}',
             '{"Maria Silva": {"coluna": "Nome_Responsavel"}}',
         ],
@@ -718,6 +737,7 @@ class TestValidacaoSemantica:
         ("texto_base", "resposta_bruta", "colunas"),
         [
             ("Bloco 15 e lote 50.", '{"5": "Numero_Cota"}', ("Numero_Cota",)),
+            ("Desconto de 15% à vista.", '{"5%": "Desconto"}', ("Desconto",)),
             (
                 "Cargo de Analista para quem gosta de banana.",
                 '{"Ana": "Nome_Aluno"}',
@@ -851,7 +871,7 @@ class TestMensagensDeErroParaRetentativa:
         ("texto_base", "trecho_invalido"),
         [
             ("Declaramos que Gustavo Barros concluiu 40 horas.", "Trecho Inventado"),
-            ("Bloco 128 e lote 300.", "25"),
+            ("Bloco 128 e lote 300.", "28"),
         ],
     )
     def test_erro_de_trecho_inexistente_inclui_trecho_exato_que_falhou(

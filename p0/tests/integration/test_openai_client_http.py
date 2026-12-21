@@ -199,7 +199,11 @@ def ambiente_sem_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def servidor_http() -> Iterator[ServidorMockLLM]:
     servidor, estado = _criar_servidor()
-    thread = threading.Thread(target=servidor.serve_forever, daemon=True)
+    thread = threading.Thread(
+        target=servidor.serve_forever,
+        kwargs={"poll_interval": 0.01},
+        daemon=True,
+    )
     thread.start()
     try:
         yield estado
@@ -249,7 +253,11 @@ def servidor_https_autoassinado(
     ssl_context.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
 
     servidor, estado = _criar_servidor(ssl_context=ssl_context)
-    thread = threading.Thread(target=servidor.serve_forever, daemon=True)
+    thread = threading.Thread(
+        target=servidor.serve_forever,
+        kwargs={"poll_interval": 0.01},
+        daemon=True,
+    )
     thread.start()
     try:
         yield estado
@@ -591,12 +599,14 @@ class TestErrosDefinitivos:
         mensagem = str(exc_info.value).lower()
         assert "autentic" in mensagem or "chave" in mensagem or "401" in mensagem
 
-    def test_nao_retenta_erro_404_de_requisicao(
+    @pytest.mark.parametrize("status_code", [400, 403, 404, 422])
+    def test_nao_retenta_erro_4xx_de_requisicao(
         self,
         servidor_http: ServidorMockLLM,
         mocker: MockerFixture,
+        status_code: int,
     ) -> None:
-        servidor_http.enfileirar_erro(404, "Model not found")
+        servidor_http.enfileirar_erro(status_code, "Request rejected")
         on_retentativa = mocker.Mock()
         client = OpenAILLMClient(
             **(_PARAMETROS_PADRAO | {"model": "modelo-inexistente", "max_tentativas": 3}),
@@ -609,8 +619,8 @@ class TestErrosDefinitivos:
 
         assert len(servidor_http.requisicoes) == 1
         on_retentativa.assert_not_called()
-        assert "404" in str(exc_info.value)
-        assert "Model not found" in str(exc_info.value)
+        assert str(status_code) in str(exc_info.value)
+        assert "Request rejected" in str(exc_info.value)
 
 
 class TestSSL:

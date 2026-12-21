@@ -247,7 +247,7 @@ class TestComposicaoUrlInstitucional:
 
     @pytest.mark.parametrize(
         "porta_invalida",
-        ["0", "-1", "65536", "80.5", "abc", "+8080", "1_000"],
+        ["0", "-1", "65536", "80.5", "abc", "+8080", "1_000", "³", "٨٠٨٠"],
     )
     def test_rejeita_porta_publica_invalida(self, porta_invalida: str) -> None:
         with pytest.raises(ConfiguracaoError, match="LLM_PROXY_PORT"):
@@ -603,6 +603,49 @@ class TestPrecedenciaECombinacao:
                 environ={"LLM_PROXY_PORT": ""},
             )
 
+    def test_base_url_explicita_no_dotenv_tem_precedencia_sobre_porta_no_dotenv(
+        self,
+        escrever_env: _EscreverEnv,
+    ) -> None:
+        arquivo_env = escrever_env(
+            (
+                "LLM_PROXY_PORT=31245\n"
+                "LLM_BASE_URL=http://localhost:11434/v1\n"
+                "LLM_API_KEY=chave-do-arquivo\n"
+            )
+        )
+
+        config = carregar_configuracao_llm(caminho_env=arquivo_env, environ={})
+
+        assert config.base_url == "http://localhost:11434/v1"
+
+    def test_variaveis_opcionais_vazias_no_ambiente_sobrescrevem_dotenv_com_padroes(
+        self,
+        escrever_env: _EscreverEnv,
+    ) -> None:
+        arquivo_env = escrever_env(
+            (
+                "LLM_BASE_URL=http://localhost:11434/v1\n"
+                "LLM_API_KEY=chave-do-arquivo\n"
+                "LLM_MODEL=modelo-arquivo\n"
+                "LLM_TIMEOUT=45\n"
+                "LLM_VERIFY_SSL=false\n"
+            )
+        )
+
+        config = carregar_configuracao_llm(
+            caminho_env=arquivo_env,
+            environ={
+                "LLM_MODEL": "",
+                "LLM_TIMEOUT": "  ",
+                "LLM_VERIFY_SSL": "",
+            },
+        )
+
+        assert config.model == "qwen3.5:9b-q4_K_M"
+        assert config.timeout == 300.0
+        assert config.verify_ssl is True
+
 
 class TestValidacaoCamposObrigatoriosEBaseURL:
     def test_rejeita_api_key_ausente(self) -> None:
@@ -666,6 +709,7 @@ class TestValidacaoCamposObrigatoriosEBaseURL:
             "http://:8080/v1",
             "http://localhost:0/v1",
             "http://localhost:99999/v1",
+            "http://localhost:abc/v1",
             "http://host com espaco/v1",
             "http://localhost:11434/v1 beta",
             "apenas-texto",

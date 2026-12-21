@@ -85,15 +85,17 @@ class TestSimetriaEstruturasDocxEPlanilhaReais:
         doc_renderizado = renderizar_docxtpl(
             caminho_template=docx_saida,
             contexto=dados.amostras[0],
-            caminho_destino=tmp_path / "bilhete_carlos.docx",
+            caminho_destino=tmp_path / "bilhete_renderizado.docx",
         )
-        paragrafos_renderizados = [p.text for p in doc_renderizado.paragraphs]
-        assert paragrafos_renderizados == [
-            (
-                "Prezada Ana Souza, informamos que o aluno Carlos Souza "
-                "possui 3 faltas na disciplina de História."
-            )
-        ]
+        doc_previsto = renderizar_docxtpl(
+            caminho_template=docx_esperado,
+            contexto=dados.amostras[0],
+            caminho_destino=tmp_path / "bilhete_previsto.docx",
+        )
+        texto_renderizado = "\n".join(p.text for p in doc_renderizado.paragraphs)
+        texto_previsto = "\n".join(p.text for p in doc_previsto.paragraphs)
+        assert "{{" not in texto_renderizado and "}}" not in texto_renderizado
+        assert texto_renderizado == texto_previsto
 
     def test_valida_e_substitui_trecho_dividido_em_multiplos_runs_preservando_formatacao(
         self,
@@ -291,6 +293,46 @@ class TestSimetriaEstruturasDocxEPlanilhaReais:
         )
         assert [p.text for p in doc_renderizado.paragraphs] == [
             "Prezado Carlos Eduardo, confirmamos a matrícula de Carlos Eduardo no semestre."
+        ]
+
+    def test_substitui_em_passagem_unica_sem_cascata_ate_renderizacao_docxtpl(
+        self,
+        tmp_path: Path,
+        repo: RepositorioDocumentosLocal,
+        validador: ValidadorMapeamentoJSON,
+    ) -> None:
+        docx_entrada = criar_docx(
+            tmp_path / "sem_cascata.docx",
+            ["Olá Maria, veja o Nome abaixo."],
+        )
+        xlsx_entrada = criar_xlsx(
+            tmp_path / "dados.xlsx",
+            [
+                ["Nome", "Titulo"],
+                ["Clara", "Certificado"],
+            ],
+        )
+        docx_saida = tmp_path / "template_sem_cascata.docx"
+
+        texto_base = repo.ler_docx(docx_entrada)
+        dados = repo.ler_planilha(xlsx_entrada)
+        mapeamento = validador.validar(
+            '{"Maria": "Nome", "Nome": "Titulo"}',
+            texto_base,
+            dados.colunas,
+        )
+        repo.salvar_template(docx_entrada, mapeamento, docx_saida)
+
+        assert ler_paragrafos_docx(docx_saida) == [
+            "Olá {{ Nome }}, veja o {{ Titulo }} abaixo."
+        ]
+        doc_renderizado = renderizar_docxtpl(
+            caminho_template=docx_saida,
+            contexto=dados.amostras[0],
+            caminho_destino=tmp_path / "renderizado_sem_cascata.docx",
+        )
+        assert [p.text for p in doc_renderizado.paragraphs] == [
+            "Olá Clara, veja o Certificado abaixo."
         ]
 
 

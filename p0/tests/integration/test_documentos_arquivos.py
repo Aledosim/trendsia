@@ -1,6 +1,7 @@
 """Testes de integração offline do adaptador de documentos (.docx/.xlsx) e templates Jinja."""
 
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 import re
 import warnings
@@ -307,24 +308,61 @@ class TestLeituraPlanilha:
         tmp_path: Path,
         repo: RepositorioDocumentosLocal,
     ) -> None:
+        data_matricula = datetime(2026, 8, 10)
         caminho = criar_xlsx(
             tmp_path / "tipos.xlsx",
             [
-                ["Aluno", "Faltas", "Media", "Observacao"],
-                ["João", 5, 8.75, None],
+                ["Aluno", "Faltas", "Media", "Ativo", "Matricula", "Observacao"],
+                ["João", 5, 8.75, True, data_matricula, None],
             ],
         )
         dados = repo.ler_planilha(caminho)
 
-        assert dados.colunas == ("Aluno", "Faltas", "Media", "Observacao")
+        assert dados.colunas == (
+            "Aluno",
+            "Faltas",
+            "Media",
+            "Ativo",
+            "Matricula",
+            "Observacao",
+        )
         assert dados.amostras == (
             {
                 "Aluno": "João",
                 "Faltas": 5,
                 "Media": 8.75,
+                "Ativo": True,
+                "Matricula": data_matricula,
                 "Observacao": None,
             },
         )
+
+    def test_le_aba_ativa_quando_planilha_possui_multiplas_abas(
+        self,
+        tmp_path: Path,
+        repo: RepositorioDocumentosLocal,
+    ) -> None:
+        caminho = tmp_path / "multiplas_abas.xlsx"
+        workbook = openpyxl.Workbook()
+        try:
+            aba_1 = workbook.active
+            assert aba_1 is not None
+            aba_1.title = "Resumo"
+            aba_1.append(["Coluna_Ignorada"])
+            aba_1.append(["Valor_Ignorado"])
+
+            aba_2 = workbook.create_sheet("Alunos")
+            aba_2.append(["Aluno", "Faltas"])
+            aba_2.append(["Ana", 2])
+            workbook.active = 1
+            workbook.save(str(caminho))
+        finally:
+            workbook.close()
+
+        dados = repo.ler_planilha(caminho)
+
+        assert dados.colunas == ("Aluno", "Faltas")
+        assert dados.amostras == ({"Aluno": "Ana", "Faltas": 2},)
 
     def test_ignora_linhas_totalmente_vazias_entre_e_apos_os_dados(
         self,
@@ -846,6 +884,37 @@ class TestSalvarTemplate:
                 {"João Silva": "Nome_Aluno"},
                 pai_arquivo / "template.docx",
             )
+
+    def test_sobrescreve_arquivo_de_saida_existente(
+        self,
+        tmp_path: Path,
+        repo: RepositorioDocumentosLocal,
+    ) -> None:
+        entrada = criar_docx(tmp_path / "base.docx", ["Aluno João Silva."])
+        saida_existente = criar_docx(tmp_path / "template.docx", ["Conteúdo antigo"])
+        assert saida_existente.is_file()
+        assert ler_paragrafos_docx(saida_existente) == ["Conteúdo antigo"]
+
+        repo.salvar_template(entrada, {"João Silva": "Nome_Aluno"}, saida_existente)
+
+        assert ler_paragrafos_docx(saida_existente) == ["Aluno {{ Nome_Aluno }}."]
+
+    def test_traduz_os_error_ao_salvar_documento_para_documento_error(
+        self,
+        tmp_path: Path,
+        repo: RepositorioDocumentosLocal,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        entrada = criar_docx(tmp_path / "base.docx", ["Aluno João Silva."])
+        saida = tmp_path / "template.docx"
+
+        def _falhar_save(*_args: object, **_kwargs: object) -> None:
+            raise OSError("Disco cheio")
+
+        monkeypatch.setattr("docx.document.Document.save", _falhar_save)
+
+        with pytest.raises(DocumentoError, match="Disco cheio"):
+            repo.salvar_template(entrada, {"João Silva": "Nome_Aluno"}, saida)
 
 
 class TestCompatibilidadeDocxTplEFixtures:

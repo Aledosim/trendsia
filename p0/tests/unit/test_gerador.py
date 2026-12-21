@@ -3,6 +3,7 @@
 import ast
 from dataclasses import dataclass, field
 from pathlib import Path
+import sys
 from typing import Any
 
 import pytest
@@ -366,7 +367,7 @@ class TestContratosEArquitetura:
         arquivos_nucleo = sorted(pasta_nucleo.glob("*.py"))
         assert arquivos_nucleo
 
-        pacotes_proibidos = {"openai", "httpx", "dotenv", "docx", "openpyxl", "docxtpl"}
+        modulos_raiz_permitidos = sys.stdlib_module_names | {"gerador_templates"}
         prefixos_internos_proibidos = (
             "gerador_templates.infra",
             "gerador_templates.cli",
@@ -390,9 +391,10 @@ class TestContratosEArquitetura:
                         modulos_importados.add(no.module)
 
             pacotes_raiz = {m.split(".")[0] for m in modulos_importados}
-            assert not (pacotes_raiz & pacotes_proibidos), (
-                f"Dependência externa proibida em {caminho_modulo.name}: "
-                f"{pacotes_raiz & pacotes_proibidos}"
+            pacotes_nao_permitidos = pacotes_raiz - modulos_raiz_permitidos
+            assert not pacotes_nao_permitidos, (
+                f"Dependência externa não permitida em {caminho_modulo.name}: "
+                f"{sorted(pacotes_nao_permitidos)}"
             )
             assert not any(
                 m == prefixo or m.startswith(f"{prefixo}.")
@@ -1197,3 +1199,83 @@ class TestPropagacaoDeErrosSemRetentativa:
         assert len(extrator.chamadas) == 1
         assert len(validador.chamadas) == 1
         assert len(repo.salvamentos) == 1
+
+    def test_reuso_apos_falha_definitiva_nao_vaza_erro_anterior_para_proxima_execucao(
+        self,
+        cenario: CenarioEntrada,
+    ) -> None:
+        outro_cenario = criar_cenario(
+            docx_entrada=Path("/entrada/contrato_rh.docx"),
+            xlsx_entrada=Path("/entrada/colaboradores.xlsx"),
+            docx_saida=Path("/saida/template_rh.docx"),
+            texto_base="Colaborador Rafael Alves admitido no cargo Analista.",
+            colunas=("Colaborador", "Cargo"),
+            amostras=({"Colaborador": "Sofia Rocha", "Cargo": "Engenheira"},),
+            resposta_bruta='{"Rafael Alves": "Colaborador", "Analista": "Cargo"}',
+            mapeamento_esperado={"Rafael Alves": "Colaborador", "Analista": "Cargo"},
+        )
+        repo, extrator, validador, _ = _criar_dependencias(
+            cenario,
+            cenarios_extras=(outro_cenario,),
+            respostas_extrator=[
+                "resposta_invalida_1",
+                "resposta_invalida_2",
+                outro_cenario.resposta_bruta,
+            ],
+            resultados_validador=[
+                ValidacaoMapeamentoError("erro 1"),
+                ValidacaoMapeamentoError("erro definitivo"),
+                outro_cenario.mapeamento_esperado,
+            ],
+        )
+        gerador = GeradorTemplates(
+            documentos=repo,
+            extrator=extrator,
+            validador=validador,
+            max_tentativas=2,
+        )
+
+        with pytest.raises(ValidacaoMapeamentoError, match="erro definitivo"):
+            gerador.gerar(cenario.docx_entrada, cenario.xlsx_entrada, cenario.docx_saida)
+
+        resultado_2 = gerador.gerar(
+            outro_cenario.docx_entrada,
+            outro_cenario.xlsx_entrada,
+            outro_cenario.docx_saida,
+        )
+
+        assert extrator.chamadas == [
+            ChamadaExtrator(cenario.texto_base, cenario.dados_planilha, erro_anterior=None),
+            ChamadaExtrator(cenario.texto_base, cenario.dados_planilha, erro_anterior="erro 1"),
+            ChamadaExtrator(
+                outro_cenario.texto_base,
+                outro_cenario.dados_planilha,
+                erro_anterior=None,
+            ),
+        ]
+        assert resultado_2.tentativas_utilizadas == 1
+
+    def test_excecao_em_on_progresso_propaga_sem_executar_etapa_seguinte(
+        self,
+        cenario: CenarioEntrada,
+    ) -> None:
+        repo, extrator, validador, _ = _criar_dependencias(cenario)
+
+        def callback_com_falha(etapa: EtapaGeracao, _mensagem: str) -> None:
+            if etapa == EtapaGeracao.LEITURA_DOCX:
+                raise RuntimeError("Falha ao atualizar terminal")
+
+        gerador = GeradorTemplates(
+            documentos=repo,
+            extrator=extrator,
+            validador=validador,
+            on_progresso=callback_com_falha,
+        )
+
+        with pytest.raises(RuntimeError, match="Falha ao atualizar terminal"):
+            gerador.gerar(cenario.docx_entrada, cenario.xlsx_entrada, cenario.docx_saida)
+
+        assert repo.leituras_docx == [cenario.docx_entrada]
+        assert repo.leituras_planilha == []
+        assert extrator.chamadas == []
+        assert repo.salvamentos == []
