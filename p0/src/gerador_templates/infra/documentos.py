@@ -12,6 +12,7 @@ from docx import Document
 from docx.document import Document as DocxDocument
 from docx.opc.exceptions import PackageNotFoundError
 from docx.table import Table
+from docx.text.hyperlink import Hyperlink
 from docx.text.paragraph import Paragraph
 from docx.text.run import Run
 from lxml.etree import XMLSyntaxError
@@ -186,12 +187,23 @@ def _encontrar_faixa_do_caractere(faixas: list[_FaixaRun], pos_caractere: int) -
     raise AssertionError(f"Posição de caractere {pos_caractere} fora das faixas de runs.")
 
 
+def _coletar_runs_incluindo_hyperlinks(paragrafo: Paragraph) -> list[Run]:
+    """Coleta runs diretos do parágrafo e runs dentro de `<w:hyperlink>` na ordem do texto."""
+    runs: list[Run] = []
+    for item in paragrafo.iter_inner_content():
+        if isinstance(item, Hyperlink):
+            runs.extend(item.runs)
+        else:
+            runs.append(item)
+    return runs
+
+
 def _substituir_em_paragrafo(
     paragrafo: Paragraph,
     padrao: re.Pattern[str],
     mapeamento: Mapping[str, str],
 ) -> None:
-    runs = paragrafo.runs
+    runs = _coletar_runs_incluindo_hyperlinks(paragrafo)
     if not runs:
         return
 

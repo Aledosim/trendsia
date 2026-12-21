@@ -10,6 +10,8 @@ import zipfile
 import openpyxl
 import pytest
 from docx import Document
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from docx.shared import Pt
 
 from gerador_templates.infra.documentos import RepositorioDocumentosLocal
@@ -91,6 +93,29 @@ def _reescrever_rels_estilo_libreoffice(origem: Path, destino: Path) -> Path:
                 conteudo = conteudo.replace(uri_opc, uri_libreoffice)
             zip_destino.writestr(info, conteudo)
     return destino
+
+
+def _adicionar_hyperlink(
+    paragrafo: object,
+    textos_runs: list[str],
+    *,
+    negrito_primeiro_run: bool = False,
+) -> None:
+    """Insere um elemento `<w:hyperlink>` com um ou mais runs `<w:r>` no parágrafo."""
+    hyperlink = OxmlElement("w:hyperlink")
+    for idx, texto in enumerate(textos_runs):
+        run = OxmlElement("w:r")
+        if idx == 0 and negrito_primeiro_run:
+            r_pr = OxmlElement("w:rPr")
+            r_pr.append(OxmlElement("w:b"))
+            run.append(r_pr)
+        t = OxmlElement("w:t")
+        if texto.startswith(" ") or texto.endswith(" "):
+            t.set(qn("xml:space"), "preserve")
+        t.text = texto
+        run.append(t)
+        hyperlink.append(run)
+    paragrafo._p.append(hyperlink)  # type: ignore[attr-defined]
 
 
 class TestLeituraDocx:
@@ -917,6 +942,112 @@ class TestSalvarTemplate:
 
         with pytest.raises(DocumentoError, match="Disco cheio"):
             repo.salvar_template(entrada, {"João Silva": "Nome_Aluno"}, saida)
+
+    def test_substitui_trecho_dentro_de_hyperlink_em_paragrafo(
+        self,
+        tmp_path: Path,
+        repo: RepositorioDocumentosLocal,
+    ) -> None:
+        entrada = tmp_path / "com_hyperlink.docx"
+        saida = tmp_path / "template_hyperlink.docx"
+        renderizado = tmp_path / "renderizado_hyperlink.docx"
+
+        doc = Document()
+        paragrafo = doc.add_paragraph("Contato: ")
+        _adicionar_hyperlink(paragrafo, ["maria@escola.com"])
+        doc.save(str(entrada))
+
+        assert repo.ler_docx(entrada) == "Contato: maria@escola.com"
+
+        repo.salvar_template(entrada, {"maria@escola.com": "Email"}, saida)
+
+        assert ler_paragrafos_docx(saida) == ["Contato: {{ Email }}"]
+        doc_saida = Document(str(saida))
+        assert doc_saida.paragraphs[0]._p.findall(qn("w:hyperlink"))
+
+        doc_renderizado = renderizar_docxtpl(
+            saida,
+            {"Email": "ana@escola.com"},
+            renderizado,
+        )
+        assert [p.text for p in doc_renderizado.paragraphs] == ["Contato: ana@escola.com"]
+
+    def test_substitui_trecho_dividido_entre_runs_dentro_de_hyperlink(
+        self,
+        tmp_path: Path,
+        repo: RepositorioDocumentosLocal,
+    ) -> None:
+        entrada = tmp_path / "hyperlink_multirun.docx"
+        saida = tmp_path / "template_hyperlink_multirun.docx"
+
+        doc = Document()
+        paragrafo = doc.add_paragraph("Portal: ")
+        _adicionar_hyperlink(
+            paragrafo,
+            ["https://escola.com/", "joao.silva"],
+            negrito_primeiro_run=True,
+        )
+        doc.save(str(entrada))
+
+        repo.salvar_template(
+            entrada,
+            {"https://escola.com/joao.silva": "Link_Aluno"},
+            saida,
+        )
+
+        assert ler_paragrafos_docx(saida) == ["Portal: {{ Link_Aluno }}"]
+        doc_saida = Document(str(saida))
+        hyperlinks = doc_saida.paragraphs[0]._p.findall(qn("w:hyperlink"))
+        assert len(hyperlinks) == 1
+        runs_hl = hyperlinks[0].findall(qn("w:r"))
+        assert runs_hl[0].find(qn("w:rPr")) is not None
+
+    def test_substitui_trecho_abrangendo_run_externo_e_hyperlink(
+        self,
+        tmp_path: Path,
+        repo: RepositorioDocumentosLocal,
+    ) -> None:
+        entrada = tmp_path / "hyperlink_fronteira.docx"
+        saida = tmp_path / "template_hyperlink_fronteira.docx"
+
+        doc = Document()
+        paragrafo = doc.add_paragraph()
+        paragrafo.add_run("Aluno: ")
+        paragrafo.add_run("João ")
+        _adicionar_hyperlink(paragrafo, ["Silva"])
+        doc.save(str(entrada))
+
+        repo.salvar_template(entrada, {"João Silva": "Nome_Aluno"}, saida)
+
+        assert ler_paragrafos_docx(saida) == ["Aluno: {{ Nome_Aluno }}"]
+
+    def test_substitui_trecho_em_hyperlink_dentro_de_tabela(
+        self,
+        tmp_path: Path,
+        repo: RepositorioDocumentosLocal,
+    ) -> None:
+        entrada = tmp_path / "tabela_hyperlink.docx"
+        saida = tmp_path / "template_tabela_hyperlink.docx"
+        renderizado = tmp_path / "renderizado_tabela_hyperlink.docx"
+
+        doc = Document()
+        tabela = doc.add_table(rows=1, cols=2)
+        tabela.cell(0, 0).text = "E-mail"
+        paragrafo_celula = tabela.cell(0, 1).paragraphs[0]
+        _adicionar_hyperlink(paragrafo_celula, ["contato@empresa.com"])
+        doc.save(str(entrada))
+
+        repo.salvar_template(entrada, {"contato@empresa.com": "Email_Contato"}, saida)
+
+        doc_saida = Document(str(saida))
+        assert doc_saida.tables[0].cell(0, 1).text == "{{ Email_Contato }}"
+
+        doc_renderizado = renderizar_docxtpl(
+            saida,
+            {"Email_Contato": "financeiro@cliente.com"},
+            renderizado,
+        )
+        assert doc_renderizado.tables[0].cell(0, 1).text == "financeiro@cliente.com"
 
 
 class TestCompatibilidadeDocxTplEFixtures:
