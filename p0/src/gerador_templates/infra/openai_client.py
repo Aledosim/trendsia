@@ -47,6 +47,7 @@ def _validar_numero(
     apenas_int: bool = False,
     minimo_exclusivo: float | None = None,
     minimo_inclusivo: float | None = None,
+    maximo_inclusivo: float | None = None,
 ) -> int | float:
     # Em Python, bool é subclasse de int (isinstance(True, int) == True),
     # por isso precisamos rejeitar bool explicitamente.
@@ -65,6 +66,8 @@ def _validar_numero(
         raise ValueError(f"{nome} deve ser maior que {minimo_exclusivo}.")
     if minimo_inclusivo is not None and numero < minimo_inclusivo:
         raise ValueError(f"{nome} deve ser maior ou igual a {minimo_inclusivo}.")
+    if maximo_inclusivo is not None and numero > maximo_inclusivo:
+        raise ValueError(f"{nome} deve ser menor ou igual a {maximo_inclusivo}.")
     return numero
 
 
@@ -133,7 +136,14 @@ class OpenAILLMClient:
         api_key_validada = _validar_api_key(api_key)
         self.model = _validar_model(model)
         self.timeout = float(_validar_numero(timeout, "timeout", minimo_exclusivo=0.0))
-        self.temperature = float(_validar_numero(temperature, "temperature", minimo_inclusivo=0.0))
+        self.temperature = float(
+            _validar_numero(
+                temperature,
+                "temperature",
+                minimo_inclusivo=0.0,
+                maximo_inclusivo=2.0,
+            )
+        )
         self.max_tentativas = int(
             _validar_numero(
                 max_tentativas,
@@ -222,7 +232,7 @@ class OpenAILLMClient:
                 "Não foi possível conectar ao serviço de LLM. Verifique o endereço configurado."
             ) from exc
         except APIStatusError as exc:
-            if exc.status_code >= 500 or exc.status_code == 429:
+            if exc.status_code >= 500 or exc.status_code in {408, 429}:
                 raise _ErroTransitorioLLM(
                     f"Erro temporário no servidor da LLM (HTTP {exc.status_code})."
                 ) from exc
@@ -240,10 +250,15 @@ class OpenAILLMClient:
             raise LLMError("A LLM retornou uma resposta em formato inesperado.")
 
         choices = resposta.choices
-        if not choices:
-            raise LLMError("A LLM retornou uma resposta vazia (sem opções geradas).")
         if not isinstance(choices, list):
             raise LLMError("A LLM retornou uma resposta em formato inesperado (choices inválido).")
+        if not choices:
+            raise LLMError("A LLM retornou uma resposta vazia (sem opções geradas).")
+
+        if getattr(choices[0], "finish_reason", None) == "length":
+            raise LLMError(
+                "A resposta da LLM foi truncada por atingir o limite de tokens."
+            )
 
         mensagem = getattr(choices[0], "message", None)
         if mensagem is None or not hasattr(mensagem, "content"):

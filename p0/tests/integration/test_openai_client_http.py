@@ -684,6 +684,75 @@ class TestErrosDefinitivos:
 
         on_retentativa.assert_not_called()
 
+    def test_retenta_erro_408_request_timeout_como_transitorio(
+        self,
+        servidor_http: ServidorMockLLM,
+        mocker: MockerFixture,
+    ) -> None:
+        servidor_http.enfileirar_erro(408, "Request Timeout")
+        servidor_http.enfileirar_sucesso("ok após 408")
+        on_retentativa = mocker.Mock()
+        client = OpenAILLMClient(
+            **(_PARAMETROS_PADRAO | {"max_tentativas": 2, "espera_entre_tentativas": 0}),
+            base_url=servidor_http.base_url,
+            on_retentativa=on_retentativa,
+        )
+
+        resultado = client.completar("sys", "usr")
+
+        assert resultado == "ok após 408"
+        assert len(servidor_http.requisicoes) == 2
+        on_retentativa.assert_called_once()
+
+    @pytest.mark.parametrize(
+        "corpo",
+        [
+            '{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"<think>trun"}}]}',
+            '{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"","reasoning_content":"raciocinio"}}]}',
+        ],
+    )
+    def test_rejeita_resposta_truncada_por_limite_de_tokens(
+        self,
+        servidor_http: ServidorMockLLM,
+        mocker: MockerFixture,
+        corpo: str,
+    ) -> None:
+        servidor_http.enfileirar_resposta_bruta(200, corpo, content_type="application/json")
+        on_retentativa = mocker.Mock()
+        client = OpenAILLMClient(
+            **(_PARAMETROS_PADRAO | {"max_tentativas": 3}),
+            base_url=servidor_http.base_url,
+            on_retentativa=on_retentativa,
+        )
+
+        with pytest.raises(LLMError, match="limite de tokens|truncada"):
+            client.completar("sys", "usr")
+
+        assert len(servidor_http.requisicoes) == 1
+        on_retentativa.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "corpo",
+        [
+            '{"choices": {}}',
+            '{"choices": ""}',
+            '{"choices": 0}',
+        ],
+    )
+    def test_classifica_choices_falsy_nao_lista_como_choices_invalido(
+        self,
+        servidor_http: ServidorMockLLM,
+        corpo: str,
+    ) -> None:
+        servidor_http.enfileirar_resposta_bruta(200, corpo, content_type="application/json")
+        client = OpenAILLMClient(
+            **(_PARAMETROS_PADRAO | {"max_tentativas": 1}),
+            base_url=servidor_http.base_url,
+        )
+
+        with pytest.raises(LLMError, match="choices inválido"):
+            client.completar("sys", "usr")
+
 
 class TestSSL:
     def test_https_autoassinado_aceito_quando_verify_ssl_false(

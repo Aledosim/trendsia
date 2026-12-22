@@ -115,7 +115,7 @@ class TestValidacaoParametros:
         with pytest.raises(TypeError, match="espera_entre_tentativas"):
             OpenAILLMClient(**_PARAMETROS_PADRAO, espera_entre_tentativas=espera)
 
-    @pytest.mark.parametrize("temperature", [-0.1, float("nan"), float("inf"), float("-inf")])
+    @pytest.mark.parametrize("temperature", [-0.1, 2.1, float("nan"), float("inf"), float("-inf")])
     def test_rejeita_temperature_valor_invalido(self, temperature: float) -> None:
         with pytest.raises(ValueError, match="temperature"):
             OpenAILLMClient(**_PARAMETROS_PADRAO, temperature=temperature)
