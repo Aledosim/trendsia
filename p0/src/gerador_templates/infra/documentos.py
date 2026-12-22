@@ -29,7 +29,6 @@ from gerador_templates.nucleo.erros import DocumentoError
 from gerador_templates.nucleo.regras_template import (
     compilar_padrao_mapeamento,
     formatar_placeholder,
-    substituir_trechos_texto,
     validar_caminho_saida,
     validar_colunas,
     validar_nome_coluna,
