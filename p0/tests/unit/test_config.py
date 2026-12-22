@@ -745,6 +745,11 @@ class TestValidacaoCamposObrigatoriosEBaseURL:
             "http://host com espaco/v1",
             "http://localhost:11434/v1 beta",
             "http://[::1",
+            "http://localhost:11434/v1?x=1",
+            "http://localhost:11434/v1#secao",
+            "http://localhost:11434/v1?x=1#y",
+            "http://localhost:11434/v1\x00a",
+            "http://localhost:11434\x07/v1",
             "apenas-texto",
         ],
     )

@@ -82,7 +82,11 @@ def _validar_base_url(valor: object) -> str:
     if (
         partes_url.scheme not in {"http", "https"}
         or not partes_url.hostname
-        or any(caractere.isspace() for caractere in url)
+        or partes_url.query
+        or partes_url.fragment
+        or "?" in url
+        or "#" in url
+        or any(caractere.isspace() or ord(caractere) < 32 or ord(caractere) == 127 for caractere in url)
         or (porta is not None and not (1 <= porta <= 65535))
     ):
         raise ValueError(f"base_url inválida: {url}")
