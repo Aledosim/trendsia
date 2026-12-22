@@ -1,6 +1,7 @@
 """Utilitários compartilhados entre testes unitários, de integração e E2E."""
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 import inspect
 from pathlib import Path
 from typing import Any, get_protocol_members
@@ -9,6 +10,16 @@ from docx import Document
 from docx.document import Document as DocxDocument
 from docxtpl import DocxTemplate
 import openpyxl
+
+
+@dataclass(frozen=True)
+class CenarioFixture:
+    """Conjunto de arquivos de fixture e mapeamento esperado."""
+
+    docx_entrada: Path
+    xlsx_entrada: Path
+    docx_esperado: Path
+    mapeamento: dict[str, str]
 
 
 def extrair_assinatura(
