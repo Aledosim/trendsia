@@ -183,6 +183,21 @@ class TestLeituraDocx:
         assert "Empresa Alpha" in texto
         assert "R$ 1.200,00" in texto
 
+    def test_le_paragrafos_e_tabelas_na_ordem_natural_do_documento(
+        self,
+        tmp_path: Path,
+        repo: RepositorioDocumentosLocal,
+    ) -> None:
+        caminho = tmp_path / "ordem_natural.docx"
+        doc = Document()
+        doc.add_paragraph("P1 antes da tabela")
+        tabela = doc.add_table(rows=1, cols=1)
+        tabela.cell(0, 0).text = "Celula T1"
+        doc.add_paragraph("P2 depois da tabela")
+        doc.save(str(caminho))
+
+        assert repo.ler_docx(caminho) == "P1 antes da tabela\nCelula T1\nP2 depois da tabela"
+
     def test_le_tabela_sem_duplicar_celulas_mescladas(
         self,
         tmp_path: Path,
@@ -405,6 +420,47 @@ class TestLeituraPlanilha:
                 [None, None],
             ],
         )
+        dados = repo.ler_planilha(caminho)
+
+        assert dados.amostras == (
+            {"Aluno": "Ana", "Faltas": 2},
+            {"Aluno": "Bruno", "Faltas": 4},
+        )
+
+    def test_descarta_colunas_none_a_direita_no_cabecalho(
+        self,
+        tmp_path: Path,
+        repo: RepositorioDocumentosLocal,
+    ) -> None:
+        caminho = criar_xlsx(
+            tmp_path / "cabecalho_trailing_none.xlsx",
+            [
+                ["Nome_Aluno", "Disciplina", None, None],
+                ["João", "Matemática", None, None],
+            ],
+        )
+
+        dados = repo.ler_planilha(caminho)
+
+        assert dados.colunas == ("Nome_Aluno", "Disciplina")
+        assert dados.amostras == ({"Nome_Aluno": "João", "Disciplina": "Matemática"},)
+
+    def test_ignora_linhas_com_apenas_strings_vazias_ou_espacos(
+        self,
+        tmp_path: Path,
+        repo: RepositorioDocumentosLocal,
+    ) -> None:
+        caminho = criar_xlsx(
+            tmp_path / "linhas_strings_vazias.xlsx",
+            [
+                ["Aluno", "Faltas"],
+                ["", "   "],
+                ["Ana", 2],
+                ["\t", ""],
+                ["Bruno", 4],
+            ],
+        )
+
         dados = repo.ler_planilha(caminho)
 
         assert dados.amostras == (
@@ -990,6 +1046,53 @@ class TestSalvarTemplate:
 
         with pytest.raises(DocumentoError, match="Disco cheio"):
             repo.salvar_template(entrada, {"João Silva": "Nome_Aluno"}, saida)
+
+    def test_rejeita_salvar_quando_caminho_saida_e_o_mesmo_que_entrada(
+        self,
+        tmp_path: Path,
+        repo: RepositorioDocumentosLocal,
+    ) -> None:
+        entrada = criar_docx(tmp_path / "original.docx", ["Aluno João Silva."])
+
+        with pytest.raises(DocumentoError):
+            repo.salvar_template(entrada, {"João Silva": "Nome_Aluno"}, entrada)
+
+        assert ler_paragrafos_docx(entrada) == ["Aluno João Silva."]
+
+    def test_nao_corrompe_arquivo_de_saida_existente_se_gravacao_falhar(
+        self,
+        tmp_path: Path,
+        repo: RepositorioDocumentosLocal,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        entrada = criar_docx(tmp_path / "base.docx", ["Aluno João Silva."])
+        saida_existente = criar_docx(tmp_path / "template.docx", ["Conteúdo íntegro"])
+
+        def _falhar_save_parcial(self_doc: object, caminho_destino: str) -> None:
+            Path(caminho_destino).write_bytes(b"lixo-parcial-corrompido")
+            raise OSError("Erro de I/O no meio da gravação")
+
+        monkeypatch.setattr("docx.document.Document.save", _falhar_save_parcial)
+
+        with pytest.raises(DocumentoError, match="Erro de I/O"):
+            repo.salvar_template(entrada, {"João Silva": "Nome_Aluno"}, saida_existente)
+
+        assert ler_paragrafos_docx(saida_existente) == ["Conteúdo íntegro"]
+        assert [p.name for p in tmp_path.iterdir() if p.name not in {"base.docx", "template.docx"}] == []
+
+    def test_preserva_chaves_literais_adjacentes_ao_placeholder_para_renderizacao_docxtpl(
+        self,
+        tmp_path: Path,
+        repo: RepositorioDocumentosLocal,
+    ) -> None:
+        entrada = criar_docx(tmp_path / "chaves_adjacentes.docx", ["Código: {Maria}."])
+        saida = tmp_path / "template_chaves.docx"
+        renderizado = tmp_path / "renderizado_chaves.docx"
+
+        repo.salvar_template(entrada, {"Maria": "Nome"}, saida)
+
+        doc_renderizado = renderizar_docxtpl(saida, {"Nome": "Ana"}, renderizado)
+        assert [p.text for p in doc_renderizado.paragraphs] == ["Código: {Ana}."]
 
     def test_substitui_trecho_dentro_de_hyperlink_em_paragrafo(
         self,

@@ -3,8 +3,10 @@
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 import keyword
+import os
 from pathlib import Path
 import re
+import tempfile
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
 import zlib
@@ -129,9 +131,21 @@ def _eh_caractere_palavra(caractere: str) -> bool:
     return bool(_REGEX_CARACTERE_PALAVRA.fullmatch(caractere))
 
 
-def _formatar_placeholder(coluna: str) -> str:
-    """Formata o nome validado da coluna na sintaxe de expressão Jinja (`{{ Coluna }}`)."""
-    return "{{ " + coluna + " }}"
+def _formatar_placeholder(
+    coluna: str,
+    *,
+    prefixo_chave: bool = False,
+    sufixo_chave: bool = False,
+) -> str:
+    """Formata o nome validado da coluna na sintaxe de expressão Jinja (`{{ Coluna }}`).
+
+    Quando há `{` imediatamente antes ou `}` imediatamente depois no texto, insere
+    delimitadores com remoção de espaço (` {{- ` / ` -}} `) para evitar `{{{` ou `}}}`
+    sem alterar os caracteres literais ao redor após a renderização.
+    """
+    abertura = " {{-" if prefixo_chave else "{{"
+    fechamento = "-}} " if sufixo_chave else "}}"
+    return f"{abertura} {coluna} {fechamento}"
 
 
 def _compilar_regex_e_normalizar_mapeamento(
@@ -183,7 +197,11 @@ def substituir_trechos_texto(texto: str, mapeamento: Mapping[str, str]) -> str:
     """
     padrao, mapeamento_normalizado = _compilar_regex_e_normalizar_mapeamento(mapeamento)
     return padrao.sub(
-        lambda match: _formatar_placeholder(mapeamento_normalizado[match.group(0)]),
+        lambda match: _formatar_placeholder(
+            mapeamento_normalizado[match.group(0)],
+            prefixo_chave=match.start() > 0 and texto[match.start() - 1] == "{",
+            sufixo_chave=match.end() < len(texto) and texto[match.end()] == "}",
+        ),
         texto,
     )
 
@@ -211,15 +229,18 @@ def _iterar_paragrafos_tabela(tabela: Table, celulas_vistas: set[object]) -> Ite
 
 
 def _iterar_todos_paragrafos(documento: DocxDocument) -> Iterable[Paragraph]:
-    """Produz todos os parágrafos do corpo do `.docx` e de suas tabelas.
+    """Produz todos os parágrafos do corpo do `.docx` e de suas tabelas na ordem do documento.
 
-    Emite primeiro `documento.paragraphs` e em seguida delega cada tabela de
-    nível superior a `_iterar_paragrafos_tabela`, compartilhando `celulas_vistas`.
+    Usa `documento.iter_inner_content()` para preservar a intercalação natural
+    entre parágrafos e tabelas, delegando cada tabela a `_iterar_paragrafos_tabela`
+    com compartilhamento de `celulas_vistas`.
     """
-    yield from documento.paragraphs
     celulas_vistas: set[object] = set()
-    for tabela in documento.tables:
-        yield from _iterar_paragrafos_tabela(tabela, celulas_vistas)
+    for item in documento.iter_inner_content():
+        if isinstance(item, Paragraph):
+            yield item
+        else:
+            yield from _iterar_paragrafos_tabela(item, celulas_vistas)
 
 
 def _definir_texto_w_t(elemento: object, texto: str) -> None:
@@ -347,7 +368,11 @@ def _substituir_em_paragrafo(
     # para que a alteração de comprimento em um match não desloque os índices dos
     # matches anteriores que ainda faltam substituir.
     for match in reversed(matches):
-        placeholder = _formatar_placeholder(mapeamento[match.group(0)])
+        placeholder = _formatar_placeholder(
+            mapeamento[match.group(0)],
+            prefixo_chave=match.start() > 0 and texto_completo[match.start() - 1] == "{",
+            sufixo_chave=match.end() < len(texto_completo) and texto_completo[match.end()] == "}",
+        )
 
         # Encontra o segmento onde começa e onde termina o trecho encontrado pela regex
         # (`match.end() - 1` aponta para o último caractere incluído no match).
@@ -445,9 +470,13 @@ class RepositorioDocumentosLocal:
             # diretamente tuplas com os valores brutos das células.
             # Docs: https://openpyxl.readthedocs.io/en/stable/api/openpyxl.worksheet.worksheet.html#openpyxl.worksheet.worksheet.Worksheet.iter_rows
             iterador = planilha.iter_rows(values_only=True)
-            cabecalho = next(iterador, None)
-            if cabecalho is None:
+            cabecalho_bruto = next(iterador, None)
+            if cabecalho_bruto is None:
                 raise DocumentoError(f"A planilha está vazia: {caminho}")
+
+            cabecalho = list(cabecalho_bruto)
+            while cabecalho and cabecalho[-1] is None:
+                cabecalho.pop()
 
             colunas = validar_colunas(cabecalho)
             qtd_colunas = len(colunas)
@@ -468,7 +497,10 @@ class RepositorioDocumentosLocal:
                     # preenchemos à direita com `None` antes do `zip(..., strict=True)`.
                     # Ref.: https://openpyxl.readthedocs.io/en/stable/optimized.html
                     valores.extend([None] * (qtd_colunas - len(valores)))
-                if all(valor is None for valor in valores):
+                if all(
+                    valor is None or (isinstance(valor, str) and not valor.strip())
+                    for valor in valores
+                ):
                     continue
                 amostras.append(dict(zip(colunas, valores, strict=True)))
                 if len(amostras) >= self._max_amostras:
@@ -496,6 +528,10 @@ class RepositorioDocumentosLocal:
             raise DocumentoError(
                 f"O caminho de saída aponta para um diretório: {caminho_saida}"
             )
+        if caminho_entrada.resolve() == caminho_saida.resolve():
+            raise DocumentoError(
+                f"O caminho de saída não pode ser o mesmo que o documento de entrada: {caminho_saida}"
+            )
 
         padrao, mapeamento_normalizado = _compilar_regex_e_normalizar_mapeamento(mapeamento)
         documento = _abrir_docx(caminho_entrada, "documento .docx de entrada")
@@ -503,10 +539,23 @@ class RepositorioDocumentosLocal:
         for paragrafo in _iterar_todos_paragrafos(documento):
             _substituir_em_paragrafo(paragrafo, padrao, mapeamento_normalizado)
 
+        caminho_temporario: Path | None = None
         try:
             caminho_saida.parent.mkdir(parents=True, exist_ok=True)
-            documento.save(str(caminho_saida))
+            with tempfile.NamedTemporaryFile(
+                dir=caminho_saida.parent,
+                prefix=".tmp-",
+                suffix=".docx",
+                delete=False,
+            ) as arquivo_tmp:
+                caminho_temporario = Path(arquivo_tmp.name)
+            documento.save(str(caminho_temporario))
+            os.replace(caminho_temporario, caminho_saida)
+            caminho_temporario = None
         except OSError as exc:
             raise DocumentoError(
                 f"Não foi possível salvar o template .docx '{caminho_saida}': {exc}"
             ) from exc
+        finally:
+            if caminho_temporario is not None:
+                caminho_temporario.unlink(missing_ok=True)
