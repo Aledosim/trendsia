@@ -166,6 +166,20 @@ class TestSubstituicaoTextoPura:
     ) -> None:
         assert substituir_trechos_texto(texto, mapeamento) == esperado
 
+    @pytest.mark.parametrize(
+        ("texto_nfd", "trecho_nfd"),
+        [
+            ("Ca\u0303o fiel.", "Ca\u0303"),
+            ("Ca\u0303o fiel.", "Ca"),
+        ],
+    )
+    def test_nao_substitui_subpalavra_em_texto_nfd_com_marca_combinante(
+        self,
+        texto_nfd: str,
+        trecho_nfd: str,
+    ) -> None:
+        assert substituir_trechos_texto(texto_nfd, {trecho_nfd: "Animal"}) == texto_nfd
+
     def test_substitui_trechos_com_moeda_data_percentual_acentos_e_metacaracteres_regex(
         self,
     ) -> None:
