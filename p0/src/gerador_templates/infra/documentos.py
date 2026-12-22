@@ -2,7 +2,6 @@
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-import keyword
 import os
 from pathlib import Path
 import re
@@ -27,9 +26,15 @@ from openpyxl.utils.exceptions import InvalidFileException
 
 from gerador_templates.nucleo.contratos import DadosPlanilha
 from gerador_templates.nucleo.erros import DocumentoError
+from gerador_templates.nucleo.regras_template import (
+    compilar_padrao_mapeamento,
+    formatar_placeholder,
+    substituir_trechos_texto,
+    validar_caminho_saida,
+    validar_colunas,
+    validar_nome_coluna,
+)
 
-_PALAVRAS_RESERVADAS_JINJA = frozenset({"true", "false", "none", "self"})
-_REGEX_CARACTERE_PALAVRA = re.compile(r"\w")
 _TAG_W_T = qn("w:t")
 _ATTR_XML_SPACE = qn("xml:space")
 _XPATH_CONTEUDO_TEXTUAL_RUN = "w:br | w:cr | w:noBreakHyphen | w:ptab | w:t | w:tab"
@@ -83,81 +88,10 @@ def _validar_max_amostras(valor: object) -> int:
     return valor
 
 
-def _validar_nome_coluna(valor: object) -> str:
-    """Valida e normaliza um nome de coluna para uso como variável Jinja em `{{ Coluna }}`.
-
-    Remove espaços nas extremidades e verifica sequencialmente: tipo textual,
-    não vazio, ausência de espaços internos, restrição ASCII, identificador
-    Python válido e ausência de conflito com palavras reservadas do Python/Jinja.
-    """
-    if not isinstance(valor, str):
-        raise DocumentoError("Nome de coluna deve ser um texto válido.")
-    nome = valor.strip()
-    if not nome:
-        raise DocumentoError("Nome de coluna não pode ser vazio.")
-    if any(caractere.isspace() for caractere in nome):
-        raise DocumentoError(f"Nome de coluna inválido (contém espaços): '{nome}'.")
-    if not nome.isascii():
-        raise DocumentoError(
-            f"Nome de coluna inválido (use apenas caracteres ASCII sem acentos): '{nome}'."
-        )
-    if not nome.isidentifier() or keyword.iskeyword(nome) or nome in _PALAVRAS_RESERVADAS_JINJA:
-        raise DocumentoError(f"Nome de coluna inválido para template Jinja: '{nome}'.")
-    return nome
-
-
-def validar_colunas(colunas_brutas: Iterable[object]) -> tuple[str, ...]:
-    """Valida e normaliza os nomes das colunas do cabeçalho da planilha.
-
-    Percorre cada célula do cabeçalho aplicando `_validar_nome_coluna`, garante
-    unicidade com um conjunto de nomes já vistos e rejeita cabeçalhos vazios.
-    """
-    colunas: list[str] = []
-    vistas: set[str] = set()
-    for bruto in colunas_brutas:
-        nome = _validar_nome_coluna(bruto)
-        if nome in vistas:
-            raise DocumentoError(f"Coluna duplicada na planilha: '{nome}'.")
-        vistas.add(nome)
-        colunas.append(nome)
-
-    if not colunas:
-        raise DocumentoError("A planilha não possui colunas no cabeçalho.")
-    return tuple(colunas)
-
-
-def _eh_caractere_palavra(caractere: str) -> bool:
-    """Indica se um único caractere pertence à classe de palavra (`\\w`)."""
-    return bool(_REGEX_CARACTERE_PALAVRA.fullmatch(caractere))
-
-
-def _formatar_placeholder(
-    coluna: str,
-    *,
-    prefixo_chave: bool = False,
-    sufixo_chave: bool = False,
-) -> str:
-    """Formata o nome validado da coluna na sintaxe de expressão Jinja (`{{ Coluna }}`).
-
-    Quando há `{` imediatamente antes ou `}` imediatamente depois no texto, insere
-    delimitadores com remoção de espaço (` {{- ` / ` -}} `) para evitar `{{{` ou `}}}`
-    sem alterar os caracteres literais ao redor após a renderização.
-    """
-    abertura = " {{-" if prefixo_chave else "{{"
-    fechamento = "-}} " if sufixo_chave else "}}"
-    return f"{abertura} {coluna} {fechamento}"
-
-
 def _compilar_regex_e_normalizar_mapeamento(
     mapeamento: Mapping[str, str],
 ) -> tuple[re.Pattern[str], dict[str, str]]:
-    """Valida/normaliza colunas do mapeamento e compila a regex única de substituição.
-
-    Algoritmo: valida trechos não vazios e normaliza os nomes de coluna; em seguida
-    ordena os trechos por comprimento decrescente, envolve cada extremidade de
-    palavra com fronteiras `(?<!\\w)`/`(?!\\w)` e une tudo com `|` para evitar
-    casamentos parciais ou reprocessamento em cascata.
-    """
+    """Valida/normaliza colunas do mapeamento e compila a regex única de substituição."""
     if not mapeamento:
         raise DocumentoError("O mapeamento de substituição não pode ser vazio.")
 
@@ -165,45 +99,9 @@ def _compilar_regex_e_normalizar_mapeamento(
     for trecho, coluna_bruta in mapeamento.items():
         if not isinstance(trecho, str) or not trecho.strip():
             raise DocumentoError("O mapeamento não pode conter trechos vazios ou não textuais.")
-        mapeamento_normalizado[trecho] = _validar_nome_coluna(coluna_bruta)
+        mapeamento_normalizado[trecho] = validar_nome_coluna(coluna_bruta)
 
-    partes: list[str] = []
-    for trecho in sorted(mapeamento_normalizado.keys(), key=len, reverse=True):
-        # (?<!\w) (lookbehind negativo): exige que o caractere logo antes não seja
-        # letra, número ou _ (evitando pegar o "5" de "15" ou "Ana" de "Banana").
-        # (?!\w) (lookahead negativo): exige que o caractere logo depois também não
-        # seja letra, número ou _ (evitando pegar o "Ana" de "Análise").
-        # Aplicação condicional: só adiciona essas bordas quando a ponta do trecho
-        # é um caractere de palavra; em símbolos como "5%" ou "[A+B]", elas não
-        # são necessárias.
-        prefixo = r"(?<!\w)" if _eh_caractere_palavra(trecho[0]) else ""
-        sufixo = r"(?!\w)" if _eh_caractere_palavra(trecho[-1]) else ""
-        partes.append(f"{prefixo}{re.escape(trecho)}{sufixo}")
-
-    # Passagem única sem cascata: uma única expressão a|b|c avalia o texto da
-    # esquerda para a direita e avança após cada match, sem reprocessar o texto
-    # já substituído. Como `partes` é ordenada do maior comprimento para o menor,
-    # evita substituições parciais em trechos sobrepostos (ex.: colocar
-    # "Maria Silva" antes de "Silva" impede que "Silva" case primeiro e deixe
-    # "Maria " sobrando).
-    return re.compile("|".join(partes)), mapeamento_normalizado
-
-
-def substituir_trechos_texto(texto: str, mapeamento: Mapping[str, str]) -> str:
-    """Substitui trechos exatos no texto por placeholders {{ Coluna }} em passagem única.
-
-    Compila a regex combinada via `_compilar_regex_e_normalizar_mapeamento` e
-    troca cada ocorrência encontrada pelo placeholder da coluna correspondente.
-    """
-    padrao, mapeamento_normalizado = _compilar_regex_e_normalizar_mapeamento(mapeamento)
-    return padrao.sub(
-        lambda match: _formatar_placeholder(
-            mapeamento_normalizado[match.group(0)],
-            prefixo_chave=match.start() > 0 and texto[match.start() - 1] == "{",
-            sufixo_chave=match.end() < len(texto) and texto[match.end()] == "}",
-        ),
-        texto,
-    )
+    return compilar_padrao_mapeamento(mapeamento_normalizado.keys()), mapeamento_normalizado
 
 
 def _iterar_paragrafos_tabela(tabela: Table, celulas_vistas: set[object]) -> Iterable[Paragraph]:
@@ -368,7 +266,7 @@ def _substituir_em_paragrafo(
     # para que a alteração de comprimento em um match não desloque os índices dos
     # matches anteriores que ainda faltam substituir.
     for match in reversed(matches):
-        placeholder = _formatar_placeholder(
+        placeholder = formatar_placeholder(
             mapeamento[match.group(0)],
             prefixo_chave=match.start() > 0 and texto_completo[match.start() - 1] == "{",
             sufixo_chave=match.end() < len(texto_completo) and texto_completo[match.end()] == "}",
@@ -524,14 +422,7 @@ class RepositorioDocumentosLocal:
         mapeamento: dict[str, str],
         caminho_saida: Path,
     ) -> None:
-        if caminho_saida.is_dir():
-            raise DocumentoError(
-                f"O caminho de saída aponta para um diretório: {caminho_saida}"
-            )
-        if caminho_entrada.resolve() == caminho_saida.resolve():
-            raise DocumentoError(
-                f"O caminho de saída não pode ser o mesmo que o documento de entrada: {caminho_saida}"
-            )
+        validar_caminho_saida(caminho_entrada, caminho_saida)
 
         padrao, mapeamento_normalizado = _compilar_regex_e_normalizar_mapeamento(mapeamento)
         documento = _abrir_docx(caminho_entrada, "documento .docx de entrada")

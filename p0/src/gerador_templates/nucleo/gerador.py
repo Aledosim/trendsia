@@ -12,7 +12,8 @@ from gerador_templates.nucleo.contratos import (
     ResultadoGeracao,
     ValidadorMapeamento,
 )
-from gerador_templates.nucleo.erros import DocumentoError, ValidacaoMapeamentoError
+from gerador_templates.nucleo.erros import ValidacaoMapeamentoError
+from gerador_templates.nucleo.regras_template import validar_caminho_saida
 
 _LIMITE_ERRO_RETENTATIVA = 400
 
@@ -31,17 +32,6 @@ def _validar_on_progresso(callback: object) -> CallbackProgresso | None:
     if not callable(callback):
         raise TypeError("on_progresso deve ser chamável ou None.")
     return cast(CallbackProgresso, callback)
-
-
-def _validar_caminho_saida(docx_entrada: Path, docx_saida: Path) -> None:
-    if docx_saida.is_dir():
-        raise DocumentoError(
-            f"O caminho de saída aponta para um diretório: {docx_saida}"
-        )
-    if docx_entrada.resolve() == docx_saida.resolve():
-        raise DocumentoError(
-            f"O caminho de saída não pode ser o mesmo que o documento de entrada: {docx_saida}"
-        )
 
 
 def _resumir_erro_validacao(exc: ValidacaoMapeamentoError) -> str:
@@ -86,7 +76,7 @@ class GeradorTemplates:
         docx_saida: Path,
     ) -> ResultadoGeracao:
         """Executa o fluxo completo de geração de template e retorna o resumo."""
-        _validar_caminho_saida(docx_entrada, docx_saida)
+        validar_caminho_saida(docx_entrada, docx_saida)
 
         texto_base = self._documentos.ler_docx(docx_entrada)
         self._notificar(

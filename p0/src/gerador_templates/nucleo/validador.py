@@ -5,6 +5,10 @@ import re
 import unicodedata
 
 from gerador_templates.nucleo.erros import ValidacaoMapeamentoError
+from gerador_templates.nucleo.regras_template import (
+    compilar_padrao_mapeamento,
+    trecho_existe_no_texto,
+)
 
 _REGEX_CARACTERE_PALAVRA = re.compile(r"\w")
 _REGEX_TAG_THINK = re.compile(r"</?think>", flags=re.IGNORECASE)
@@ -248,27 +252,6 @@ def _validar_coluna(
     return coluna
 
 
-def _montar_padrao_trecho(trecho: str) -> str:
-    """Constrói a subexpressão regex literal para `trecho` com fronteiras `(?<!\\w)`/`(?!\\w)`."""
-    trecho_nfc = unicodedata.normalize("NFC", trecho)
-    prefixo = r"(?<!\w)" if _REGEX_CARACTERE_PALAVRA.fullmatch(trecho_nfc[0]) else ""
-    sufixo = r"(?!\w)" if _REGEX_CARACTERE_PALAVRA.fullmatch(trecho_nfc[-1]) else ""
-    return f"{prefixo}{re.escape(trecho_nfc)}{sufixo}"
-
-
-def _trecho_existe_no_texto(trecho: str, texto_base: str) -> bool:
-    """Verifica se `trecho` ocorre em `texto_base` respeitando fronteiras de palavra.
-
-    Aplica `(?<!\\w)` e `(?!\\w)` exatamente nas pontas que forem caracteres de palavra,
-    mantendo simetria com a substituição determinística de `infra/documentos.py`.
-    """
-    if not trecho:
-        return False
-    texto_nfc = unicodedata.normalize("NFC", texto_base)
-    padrao = re.compile(_montar_padrao_trecho(trecho))
-    return padrao.search(texto_nfc) is not None
-
-
 def _validar_trechos_nao_sombreados(mapeamento: dict[str, str], texto_base: str) -> None:
     """Garante que nenhum trecho do mapeamento seja completamente sombreado na passagem única.
 
@@ -280,12 +263,9 @@ def _validar_trechos_nao_sombreados(mapeamento: dict[str, str], texto_base: str)
         return
 
     texto_nfc = unicodedata.normalize("NFC", texto_base)
-
-    partes = [
-        _montar_padrao_trecho(trecho)
-        for trecho in sorted(mapeamento.keys(), key=len, reverse=True)
-    ]
-    padrao_combinado = re.compile("|".join(partes))
+    padrao_combinado = compilar_padrao_mapeamento(
+        unicodedata.normalize("NFC", trecho) for trecho in mapeamento
+    )
     trechos_casados_nfc = {match.group(0) for match in padrao_combinado.finditer(texto_nfc)}
     trechos_sombreados = [
         trecho
@@ -315,6 +295,7 @@ class ValidadorMapeamentoJSON:
 
         colunas_validas = set(colunas)
         colunas_disponiveis = ", ".join(colunas)
+        texto_nfc = unicodedata.normalize("NFC", texto_base)
         mapeamento: dict[str, str] = {}
 
         for trecho, coluna_bruta in dados.items():
@@ -325,7 +306,7 @@ class ValidadorMapeamentoJSON:
                 colunas_validas,
                 colunas_disponiveis,
             )
-            if not _trecho_existe_no_texto(trecho, texto_base):
+            if not trecho_existe_no_texto(texto_nfc, unicodedata.normalize("NFC", trecho)):
                 raise ValidacaoMapeamentoError(
                     f"Trecho '{trecho}' não encontrado no texto base."
                 )
