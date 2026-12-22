@@ -363,6 +363,27 @@ class TestLimpezaEParseSucesso:
 
         assert resultado == {"``` codigo ```": "Trecho_Codigo"}
 
+    def test_preserva_json_cercado_contendo_crases_triplas_no_trecho(
+        self,
+        validador: ValidadorMapeamentoJSON,
+    ) -> None:
+        texto = "Exemplo com bloco ``` codigo ``` no texto."
+        resposta = '```json\n{"``` codigo ```": "Trecho_Codigo"}\n```'
+
+        resultado = validador.validar(resposta, texto, ("Trecho_Codigo",))
+
+        assert resultado == {"``` codigo ```": "Trecho_Codigo"}
+
+    def test_remove_cerca_markdown_com_json_multilinha_iniciando_na_linha_da_cerca(
+        self,
+        validador: ValidadorMapeamentoJSON,
+    ) -> None:
+        resposta = '```json {"Maria Silva": "Nome_Responsavel",\n"5": "Faltas"}\n```'
+
+        resultado = validador.validar(resposta, _TEXTO_PADRAO, _COLUNAS_PADRAO)
+
+        assert resultado == {"Maria Silva": "Nome_Responsavel", "5": "Faltas"}
+
     def test_combina_bloco_think_com_cerca_markdown_json(
         self,
         validador: ValidadorMapeamentoJSON,
@@ -601,6 +622,16 @@ class TestErrosEstruturaisJSON:
         with pytest.raises(ValidacaoMapeamentoError):
             validador.validar(json_invalido, _TEXTO_PADRAO, _COLUNAS_PADRAO)
 
+    def test_rejeita_json_com_aninhamento_profundo_sem_vazar_recursion_error(
+        self,
+        validador: ValidadorMapeamentoJSON,
+    ) -> None:
+        profundidade = 2000
+        json_profundo = '{"Maria Silva": ' + ("[" * profundidade) + ("]" * profundidade) + "}"
+
+        with pytest.raises(ValidacaoMapeamentoError):
+            validador.validar(json_profundo, _TEXTO_PADRAO, _COLUNAS_PADRAO)
+
     @pytest.mark.parametrize(
         "raiz_nao_objeto",
         [
@@ -756,6 +787,16 @@ class TestValidacaoSemantica:
     ) -> None:
         with pytest.raises(ValidacaoMapeamentoError):
             validador.validar(resposta_bruta, texto_base, colunas)
+
+    def test_rejeita_subpalavra_em_texto_nfd_terminada_em_marca_combinante(
+        self,
+        validador: ValidadorMapeamentoJSON,
+    ) -> None:
+        texto_nfd = "Ca\u0303o fiel."
+        resposta_nfd = json.dumps({"Ca\u0303": "Animal"}, ensure_ascii=False)
+
+        with pytest.raises(ValidacaoMapeamentoError):
+            validador.validar(resposta_nfd, texto_nfd, ("Animal",))
 
     @pytest.mark.parametrize(
         ("texto_base", "resposta_bruta"),

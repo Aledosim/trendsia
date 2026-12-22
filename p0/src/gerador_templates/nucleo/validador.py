@@ -2,6 +2,7 @@
 
 import json
 import re
+import unicodedata
 
 from gerador_templates.nucleo.erros import ValidacaoMapeamentoError
 
@@ -91,22 +92,33 @@ def _validar_restante_pos_cerca(restante: str) -> None:
 
 def _separar_linguagem_e_conteudo(bloco: str) -> tuple[str, str]:
     """Separa o identificador de linguagem (se houver) do corpo de uma cerca Markdown."""
-    if "\n" in bloco:
-        cabecalho, _, conteudo = bloco.partition("\n")
-        return cabecalho.strip().lower(), conteudo.strip()
-
-    # Suporta cerca em linha única (ex.: ```json{...}```, ```json {...}``` ou ```{...}```).
     bloco_limpo = bloco.strip()
     if not bloco_limpo or bloco_limpo.startswith("{"):
         return "", bloco_limpo
-    if "{" in bloco_limpo:
+
+    primeira_linha, tem_quebra, restante_linhas = bloco_limpo.partition("\n")
+    if "{" in primeira_linha:
         linguagem, _, restante = bloco_limpo.partition("{")
-        return linguagem.strip().lower(), "{" + restante
+        return linguagem.strip().lower(), ("{" + restante).strip()
+
+    if tem_quebra:
+        return primeira_linha.strip().lower(), restante_linhas.strip()
 
     partes = bloco_limpo.split(None, 1)
     if len(partes) == 2:
         return partes[0].lower(), partes[1].strip()
     return bloco_limpo.lower(), ""
+
+
+def _eh_bloco_json_valido(trecho_bloco: str) -> bool:
+    _, conteudo = _separar_linguagem_e_conteudo(trecho_bloco)
+    if not conteudo:
+        return False
+    try:
+        json.loads(conteudo)
+    except json.JSONDecodeError:
+        return False
+    return True
 
 
 def _extrair_bloco_markdown(texto: str) -> str:
@@ -129,6 +141,13 @@ def _extrair_bloco_markdown(texto: str) -> str:
         raise ValidacaoMapeamentoError(
             "Cerca Markdown não fechada na resposta JSON da LLM."
         )
+
+    if "```" in texto_limpo[fechamento + 3 :] and not _eh_bloco_json_valido(
+        texto_limpo[inicio + 3 : fechamento]
+    ):
+        ultimo_fechamento = texto_limpo.rfind("```")
+        if ultimo_fechamento > fechamento:
+            fechamento = ultimo_fechamento
 
     _validar_restante_pos_cerca(texto_limpo[fechamento + 3 :])
     linguagem, conteudo = _separar_linguagem_e_conteudo(
@@ -231,9 +250,10 @@ def _validar_coluna(
 
 def _montar_padrao_trecho(trecho: str) -> str:
     """Constrói a subexpressão regex literal para `trecho` com fronteiras `(?<!\\w)`/`(?!\\w)`."""
-    prefixo = r"(?<!\w)" if _REGEX_CARACTERE_PALAVRA.fullmatch(trecho[0]) else ""
-    sufixo = r"(?!\w)" if _REGEX_CARACTERE_PALAVRA.fullmatch(trecho[-1]) else ""
-    return f"{prefixo}{re.escape(trecho)}{sufixo}"
+    trecho_nfc = unicodedata.normalize("NFC", trecho)
+    prefixo = r"(?<!\w)" if _REGEX_CARACTERE_PALAVRA.fullmatch(trecho_nfc[0]) else ""
+    sufixo = r"(?!\w)" if _REGEX_CARACTERE_PALAVRA.fullmatch(trecho_nfc[-1]) else ""
+    return f"{prefixo}{re.escape(trecho_nfc)}{sufixo}"
 
 
 def _trecho_existe_no_texto(trecho: str, texto_base: str) -> bool:
@@ -244,8 +264,9 @@ def _trecho_existe_no_texto(trecho: str, texto_base: str) -> bool:
     """
     if not trecho:
         return False
+    texto_nfc = unicodedata.normalize("NFC", texto_base)
     padrao = re.compile(_montar_padrao_trecho(trecho))
-    return padrao.search(texto_base) is not None
+    return padrao.search(texto_nfc) is not None
 
 
 def _validar_trechos_nao_sombreados(mapeamento: dict[str, str], texto_base: str) -> None:
@@ -258,13 +279,19 @@ def _validar_trechos_nao_sombreados(mapeamento: dict[str, str], texto_base: str)
     if len(mapeamento) <= 1:
         return
 
+    texto_nfc = unicodedata.normalize("NFC", texto_base)
+
     partes = [
         _montar_padrao_trecho(trecho)
         for trecho in sorted(mapeamento.keys(), key=len, reverse=True)
     ]
     padrao_combinado = re.compile("|".join(partes))
-    trechos_casados = {match.group(0) for match in padrao_combinado.finditer(texto_base)}
-    trechos_sombreados = [trecho for trecho in mapeamento if trecho not in trechos_casados]
+    trechos_casados_nfc = {match.group(0) for match in padrao_combinado.finditer(texto_nfc)}
+    trechos_sombreados = [
+        trecho
+        for trecho in mapeamento
+        if unicodedata.normalize("NFC", trecho) not in trechos_casados_nfc
+    ]
     if trechos_sombreados:
         sombreados_fmt = ", ".join(f"'{trecho}'" for trecho in trechos_sombreados)
         raise ValidacaoMapeamentoError(
