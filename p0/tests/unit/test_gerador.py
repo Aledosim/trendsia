@@ -1082,6 +1082,39 @@ class TestRetentativasDeValidacao:
         assert len(notificacoes_retentativa) == 1
         assert "Erro de validação no mapeamento." in notificacoes_retentativa[0].mensagem
 
+    def test_trunca_erro_anterior_muito_longo_na_retentativa_e_na_notificacao(
+        self,
+        cenario: CenarioEntrada,
+    ) -> None:
+        erro_gigante = "Trecho '" + ("x" * 2000) + "' não encontrado no texto base."
+        repo, extrator, validador, registro = _criar_dependencias(
+            cenario,
+            respostas_extrator=["resposta_ruim", cenario.resposta_bruta],
+            resultados_validador=[
+                ValidacaoMapeamentoError(erro_gigante),
+                cenario.mapeamento_esperado,
+            ],
+        )
+        gerador = GeradorTemplates(
+            documentos=repo,
+            extrator=extrator,
+            validador=validador,
+            max_tentativas=2,
+            on_progresso=registro.registrar_progresso,
+        )
+
+        gerador.gerar(cenario.docx_entrada, cenario.xlsx_entrada, cenario.docx_saida)
+
+        erro_reenviado = extrator.chamadas[1].erro_anterior
+        assert erro_reenviado is not None
+        assert len(erro_reenviado) <= 500
+        assert erro_reenviado.endswith("...")
+        notificacoes_retentativa = registro.notificacoes_da_etapa(
+            EtapaGeracao.RETENTATIVA_VALIDACAO
+        )
+        assert len(notificacoes_retentativa) == 1
+        assert len(notificacoes_retentativa[0].mensagem) <= 600
+
     def test_llm_error_durante_retentativa_de_validacao_propaga_imediatamente(
         self,
         cenario: CenarioEntrada,
@@ -1277,5 +1310,40 @@ class TestPropagacaoDeErrosSemRetentativa:
 
         assert repo.leituras_docx == [cenario.docx_entrada]
         assert repo.leituras_planilha == []
+        assert extrator.chamadas == []
+        assert repo.salvamentos == []
+
+    def test_rejeita_docx_saida_igual_a_docx_entrada_antes_de_chamar_extrator(
+        self,
+        cenario: CenarioEntrada,
+    ) -> None:
+        repo, extrator, validador, _ = _criar_dependencias(cenario)
+        gerador = GeradorTemplates(
+            documentos=repo,
+            extrator=extrator,
+            validador=validador,
+        )
+
+        with pytest.raises(DocumentoError):
+            gerador.gerar(cenario.docx_entrada, cenario.xlsx_entrada, cenario.docx_entrada)
+
+        assert extrator.chamadas == []
+        assert repo.salvamentos == []
+
+    def test_rejeita_docx_saida_diretorio_existente_antes_de_chamar_extrator(
+        self,
+        cenario: CenarioEntrada,
+        tmp_path: Path,
+    ) -> None:
+        repo, extrator, validador, _ = _criar_dependencias(cenario)
+        gerador = GeradorTemplates(
+            documentos=repo,
+            extrator=extrator,
+            validador=validador,
+        )
+
+        with pytest.raises(DocumentoError):
+            gerador.gerar(cenario.docx_entrada, cenario.xlsx_entrada, tmp_path)
+
         assert extrator.chamadas == []
         assert repo.salvamentos == []
