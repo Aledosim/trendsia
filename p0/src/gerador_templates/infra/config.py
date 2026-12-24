@@ -29,6 +29,7 @@ class ConfiguracaoLLM:
     model: str = _MODELO_PADRAO
     timeout: float = _TIMEOUT_PADRAO
     verify_ssl: bool = _VERIFY_SSL_PADRAO
+    reasoning_effort: str | None = None
 
 
 def _interpolar_valor_dotenv(
@@ -157,6 +158,14 @@ def _resolver_verify_ssl(valor: str | None) -> bool:
     raise ConfiguracaoError(f"LLM_VERIFY_SSL inválido: '{valor}'")
 
 
+def _resolver_reasoning_effort(valor: str | None) -> str | None:
+    if not valor:
+        return None
+    if not valor.isascii() or any(caractere.isspace() for caractere in valor):
+        raise ConfiguracaoError(f"LLM_REASONING_EFFORT inválido: '{valor}'")
+    return valor.lower()
+
+
 def carregar_configuracao_llm(
     *,
     caminho_env: Path | None = None,
@@ -191,6 +200,9 @@ def carregar_configuracao_llm(
     model = _obter_valor("LLM_MODEL", ambiente, valores_env) or _MODELO_PADRAO
     timeout = _resolver_timeout(_obter_valor("LLM_TIMEOUT", ambiente, valores_env))
     verify_ssl = _resolver_verify_ssl(_obter_valor("LLM_VERIFY_SSL", ambiente, valores_env))
+    reasoning_effort = _resolver_reasoning_effort(
+        _obter_valor("LLM_REASONING_EFFORT", ambiente, valores_env)
+    )
 
     return ConfiguracaoLLM(
         base_url=base_url,
@@ -198,4 +210,5 @@ def carregar_configuracao_llm(
         model=model,
         timeout=timeout,
         verify_ssl=verify_ssl,
+        reasoning_effort=reasoning_effort,
     )

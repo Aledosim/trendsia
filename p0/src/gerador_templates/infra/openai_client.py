@@ -116,6 +116,19 @@ def _validar_model(valor: object) -> str:
     return modelo
 
 
+def _validar_reasoning_effort(valor: object) -> str | None:
+    if valor is None:
+        return None
+    if not isinstance(valor, str):
+        raise TypeError("reasoning_effort deve ser uma string ou None.")
+    esforco = valor.strip()
+    if not esforco:
+        raise ValueError("reasoning_effort não pode ser vazio.")
+    if not esforco.isascii() or any(caractere.isspace() for caractere in esforco):
+        raise ValueError(f"reasoning_effort inválido: '{valor}'.")
+    return esforco.lower()
+
+
 class OpenAILLMClient:
     """Cliente OpenAI-compatível com retentativas explícitas e tradução de erros.
 
@@ -132,6 +145,7 @@ class OpenAILLMClient:
         timeout: float = 300.0,
         verify_ssl: bool = True,
         temperature: float = 0.0,
+        reasoning_effort: str | None = None,
         max_tentativas: int = 3,
         espera_entre_tentativas: float = 1.0,
         on_retentativa: CallbackRetentativa | None = None,
@@ -149,6 +163,7 @@ class OpenAILLMClient:
                 maximo_inclusivo=2.0,
             )
         )
+        self.reasoning_effort = _validar_reasoning_effort(reasoning_effort)
         self.max_tentativas = int(
             _validar_numero(
                 max_tentativas,
@@ -218,14 +233,17 @@ class OpenAILLMClient:
 
     def _executar_chamada(self, system_prompt: str, user_prompt: str) -> str:
         try:
-            resposta = self._sdk_client.chat.completions.create(
-                model=self.model,
-                temperature=self.temperature,
-                messages=[
+            parametros: dict[str, object] = {
+                "model": self.model,
+                "temperature": self.temperature,
+                "messages": [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ],
-            )
+            }
+            if self.reasoning_effort is not None:
+                parametros["reasoning_effort"] = self.reasoning_effort
+            resposta = self._sdk_client.chat.completions.create(**parametros)  # type: ignore[call-overload]
         except AuthenticationError as exc:
             raise LLMError(
                 "Falha de autenticação (HTTP 401): verifique a chave de API configurada."
