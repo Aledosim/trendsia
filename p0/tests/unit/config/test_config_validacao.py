@@ -340,3 +340,51 @@ class TestConversaoEValidacaoModeloTimeoutEVerifySSL:
                     "LLM_VERIFY_SSL": valor_invalido,
                 }
             )
+
+    def test_usa_none_quando_reasoning_effort_nao_informado_ou_vazio(self) -> None:
+        config_padrao = carregar_configuracao_llm(
+            environ={
+                "LLM_BASE_URL": "http://localhost:11434/v1",
+                "LLM_API_KEY": "chave-teste",
+            }
+        )
+        config_vazia = carregar_configuracao_llm(
+            environ={
+                "LLM_BASE_URL": "http://localhost:11434/v1",
+                "LLM_API_KEY": "chave-teste",
+                "LLM_REASONING_EFFORT": "   ",
+            }
+        )
+
+        assert config_padrao.reasoning_effort is None
+        assert config_vazia.reasoning_effort is None
+
+    @pytest.mark.parametrize(
+        ("valor_bruto", "esperado"),
+        [("none", "none"), ("  Low ", "low"), ("HIGH", "high")],
+    )
+    def test_aceita_reasoning_effort_valido_e_normaliza(
+        self,
+        valor_bruto: str,
+        esperado: str,
+    ) -> None:
+        config = carregar_configuracao_llm(
+            environ={
+                "LLM_BASE_URL": "http://localhost:11434/v1",
+                "LLM_API_KEY": "chave-teste",
+                "LLM_REASONING_EFFORT": valor_bruto,
+            }
+        )
+
+        assert config.reasoning_effort == esperado
+
+    @pytest.mark.parametrize("valor_invalido", ["low medium", "médio", "high\nnone"])
+    def test_rejeita_reasoning_effort_invalido(self, valor_invalido: str) -> None:
+        with pytest.raises(ConfiguracaoError, match="LLM_REASONING_EFFORT"):
+            carregar_configuracao_llm(
+                environ={
+                    "LLM_BASE_URL": "http://localhost:11434/v1",
+                    "LLM_API_KEY": "chave-teste",
+                    "LLM_REASONING_EFFORT": valor_invalido,
+                }
+            )

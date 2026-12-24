@@ -54,7 +54,14 @@ class TestContratosEModeloConfiguracaoLLM:
     ) -> None:
         nomes_campos = {campo.name for campo in fields(ConfiguracaoLLM)}
 
-        assert nomes_campos == {"base_url", "api_key", "model", "timeout", "verify_ssl"}
+        assert nomes_campos == {
+            "base_url",
+            "api_key",
+            "model",
+            "timeout",
+            "verify_ssl",
+            "reasoning_effort",
+        }
 
 class TestCarregamentoPorVariaveisDeAmbiente:
     def test_le_de_environ_com_obrigatorias_e_aplica_padroes_para_opcionais(self) -> None:

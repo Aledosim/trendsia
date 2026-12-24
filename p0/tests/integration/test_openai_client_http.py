@@ -292,10 +292,28 @@ class TestRequisicaoEResposta:
         assert req.headers["authorization"] == "Bearer sk-segredo-teste"
         assert req.body["model"] == "qwen3.5:9b-q4_K_M"
         assert req.body["temperature"] == 0.7
+        assert "reasoning_effort" not in req.body
         assert req.body["messages"] == [
             {"role": "system", "content": "Você é um assistente."},
             {"role": "user", "content": "Mapeie o documento."},
         ]
+
+    def test_envia_reasoning_effort_no_payload_quando_configurado(
+        self,
+        servidor_http: ServidorMockLLM,
+    ) -> None:
+        servidor_http.enfileirar_sucesso('{"João Silva": "Nome_Aluno"}')
+
+        client = OpenAILLMClient(
+            **_PARAMETROS_PADRAO,
+            base_url=servidor_http.base_url,
+            reasoning_effort="none",
+        )
+
+        client.completar("Sistema", "Usuário")
+
+        assert len(servidor_http.requisicoes) == 1
+        assert servidor_http.requisicoes[0].body["reasoning_effort"] == "none"
 
     @pytest.mark.parametrize(
         "payload",

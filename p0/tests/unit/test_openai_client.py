@@ -44,6 +44,7 @@ class TestConfiguracaoPadrao:
         assert isinstance(client, LLMClient)
         assert client.timeout == 300.0
         assert client.temperature == 0.0
+        assert client.reasoning_effort is None
         assert client.max_tentativas == 3
         assert client.espera_entre_tentativas == 1.0
         assert client._sdk_client.max_retries == 0
@@ -71,6 +72,19 @@ class TestConfiguracaoPadrao:
 
         assert client.temperature == float(temperature)
         assert isinstance(client.temperature, float)
+
+    @pytest.mark.parametrize(
+        ("reasoning_effort", "esperado"),
+        [("none", "none"), ("low", "low"), ("  HIGH  ", "high")],
+    )
+    def test_aceita_reasoning_effort_valido_e_normaliza(
+        self,
+        reasoning_effort: str,
+        esperado: str,
+    ) -> None:
+        client = OpenAILLMClient(**_PARAMETROS_PADRAO, reasoning_effort=reasoning_effort)
+
+        assert client.reasoning_effort == esperado
 
     def test_aceita_on_retentativa_chamavel(self) -> None:
         def callback(tentativa: int, max_tentativas: int, motivo: str) -> None:
@@ -152,6 +166,16 @@ class TestValidacaoParametros:
         params = _PARAMETROS_PADRAO | {"model": model}
         with pytest.raises(ValueError, match="model"):
             OpenAILLMClient(**params)
+
+    @pytest.mark.parametrize("reasoning_effort", [123, True, False, ["none"]])
+    def test_rejeita_reasoning_effort_tipo_invalido(self, reasoning_effort: Any) -> None:
+        with pytest.raises(TypeError, match="reasoning_effort"):
+            OpenAILLMClient(**_PARAMETROS_PADRAO, reasoning_effort=reasoning_effort)
+
+    @pytest.mark.parametrize("reasoning_effort", ["", "   ", "low medium", "médio"])
+    def test_rejeita_reasoning_effort_valor_invalido(self, reasoning_effort: str) -> None:
+        with pytest.raises(ValueError, match="reasoning_effort"):
+            OpenAILLMClient(**_PARAMETROS_PADRAO, reasoning_effort=reasoning_effort)
 
 
 class TestGerenciamentoDeRecursos:
