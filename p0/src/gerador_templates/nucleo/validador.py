@@ -10,7 +10,6 @@ from gerador_templates.nucleo.regras_template import (
     trecho_existe_no_texto,
 )
 
-_REGEX_CARACTERE_PALAVRA = re.compile(r"\w")
 _REGEX_TAG_THINK = re.compile(r"</?think>", flags=re.IGNORECASE)
 
 
