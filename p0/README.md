@@ -1,7 +1,8 @@
 # Gerador Inteligente de Templates DOCX (P0)
 
-Este repositório contém a entrega final do período P0 para o curso Trends IA. O projeto é um gerador de
-templates para a produção de documentos em lote que utiliza Inteligência Artificial.
+Este projeto contém a entrega do período P0 para o curso Trends IA. O projeto é um gerador de
+templates para a produção de documentos em lote que utiliza Inteligência Artificial (detalhes técnicos em
+[`arquitetura.md`](arquitetura.md)).
 
 ## Problema Escolhido
 
@@ -17,16 +18,18 @@ entanto, é a barreira técnica: a sintaxe do Jinja não é acessível para leig
 projeto é **como permitir que usuários sem conhecimento em programação utilizem o poder do Jinja e do
 `python-docx-template` por meio de uma interface simples.**
 
-O escopo dessa solução é apenas criar o template, com base em documentos já existentes do usuário e
-instruções em linguagem natural, de forma que seja um primeiro passo para o desenvolvimento de uma
-interface gráfica voltada ao usuário final.
+A visão mais ampla do produto prevê gerar templates a partir de documentos existentes, bases de dados e
+instruções em linguagem natural por meio de uma interface gráfica. **Nesta entrega inicial (P0)**, o
+escopo está focado na base determinística e na CLI para substituição simples de campos a partir de um
+`.docx` de exemplo e uma planilha `.xlsx`.
 
 ## Usuário e Público-Alvo
 
 Profissionais administrativos, secretarias de escolas/universidades, departamentos de Recursos Humanos,
 escritórios de advocacia e equipes de cobrança ou vendas. Em suma, **qualquer pessoa que precise
 automatizar a geração de documentos em lote com alta personalização**, mas que não possui conhecimento
-técnico para escrever códigos e regras condicionais em Jinja.
+técnico para escrever códigos e regras condicionais em Jinja (representada na estória de aceitação pela
+**persona Ana**, uma secretária escolar sem perfil de programação).
 
 ## Justificativa para Utilizar um LLM
 
@@ -39,30 +42,37 @@ inventados ou alterados.
 2. **Custo Computacional e Financeiro:** Gerar milhares de documentos inteiros usando prompts seria
 extremamente lento e custoso.
 
-A melhor solução arquitetural é **usar o LLM exclusivamente para gerar o template Jinja** a partir das
-instruções em linguagem natural do usuário. O LLM atua apenas como um tradutor de intenção (da linguagem
-humana para a sintaxe do Jinja). Uma vez que o template correto é gerado, a renderização dos milhares de
-documentos finais fica a cargo do `python-docx-template` de forma estritamente determinística, rápida,
+A melhor solução arquitetural é **usar o LLM exclusivamente para gerar o template Jinja**
+sem reescrever o documento original. Uma vez que o template correto é gerado, a renderização dos milhares
+de documentos finais fica a cargo do `python-docx-template` de forma estritamente determinística, rápida,
 barata e sem margem para alucinações estatísticas nos dados. Modelos preditivos tradicionais ou outras
-IAs não são adequados aqui pois não possuem a capacidade de generalização e compreensão de linguagem
-natural necessárias para escrever código Jinja sob demanda.
+IAs não são adequados aqui pois não possuem a capacidade de generalização e compreensão semântica
+necessárias para identificar campos variáveis em texto livre sob demanda.
 
 ## Funcionamento da Solução
 
-*A ser documentado nas próximas iterações.* A premissa básica será uma interface onde o usuário faz o
-upload de uma base de dados (ex: Excel/CSV), de documentos já produzidos e escreve o que deseja em
-linguagem natural. A solução orquestrará a criação do template DOCX com as tags Jinja.
+No fluxo implementado para o P0 (veja o detalhamento em [`arquitetura.md`](arquitetura.md)):
+
+1. A aplicação lê o texto de um documento `.docx` base e os cabeçalhos/linhas de amostra de uma planilha `.xlsx`.
+2. A LLM atua apenas como extratora de mapeamento, retornando um JSON `{"trecho exato": "Nome_Coluna"}`
+   (com validação estrita e retentativa automática caso algum trecho ou coluna seja inválido).
+3. O código Python substitui os trechos exatos no `.docx` original de forma determinística por placeholders
+   `{{ Nome_Coluna }}`, preservando formatação e estrutura do Word e gerando um template pronto para
+   renderização em lote via `python-docx-template`.
+
+Nas próximas iterações, o projeto evoluirá para suportar instruções em linguagem natural (regras
+condicionais) e uma interface gráfica sobre essa mesma base.
 
 ## Limites do Projeto
 
-Nesta etapa de concepção, delimitamos que:
+Nesta etapa inicial (P0), delimitamos que:
 
-- A ferramenta atua na camada de transformação de texto (Prompt para Jinja). Não resolverá formatações
+- A ferramenta atua na camada de transformação de texto para placeholders simples. Não resolverá formatações
 visuais altamente complexas que não possam ser ancoradas no template base do Word.
 - A acurácia do template Jinja gerado dependerá da clareza das instruções do usuário sobre as regras de
 negócio desejadas.
-- O processamento em lote é restrito a arquivos suportados pela biblioteca `.docx`. Conversões nativas
-para outros formatos (como PDF) fora da renderização padrão estão além do escopo inicial deste MVP.
+- O processamento em lote é restrito a arquivos `.docx` suportados pela biblioteca `python-docx` e planilhas
+`.xlsx`. Conversões nativas para outros formatos (como PDF ou CSV) estão além do escopo inicial deste MVP.
 
 ---
 
@@ -77,11 +87,16 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Para executar a suíte de testes automatizados, instale também as dependências de desenvolvimento:
+Para executar a suíte de testes automatizados (incluindo testes que validam a renderização do template
+gerado com `docxtpl`), instale também as dependências de desenvolvimento:
 
 ```bash
 pip install -r requirements-dev.txt
 ```
+
+*(Nota: em produção, a aplicação gera o arquivo de template `.docx` usando `python-docx`; o pacote
+`docxtpl` (`python-docx-template`) é usado na suíte de desenvolvimento para testar a renderização final e
+por quem for renderizar os lotes a partir do template gerado.)*
 
 ## Configuração do Acesso ao LLM e Indicação dos Testes
 
@@ -94,7 +109,8 @@ aplicação local se comunique com ela usando uma API compatível com o padrão 
 
 #### Build, testes automatizados e empacotamento
 
-Execute o script único abaixo (requer `docker`, `openssl`, `awk`, `du` e `pytest` no `.venv` ou no `PATH`):
+Execute o script único abaixo (requer `bash`, daemon do `docker` em execução, `openssl`, `awk`, `cut`, `du`
+e `pytest` no `.venv` ou no `PATH`):
 
 ```bash
 ./llm-proxy/build.sh
@@ -102,9 +118,9 @@ Execute o script único abaixo (requer `docker`, `openssl`, `awk`, `du` e `pytes
 
 O script realiza quatro etapas automaticamente:
 1. Faz o build da imagem `llm-proxy:latest`.
-2. Executa os testes automatizados locais (recusa de inicialização sem `PROXY_API_KEY`, validação do
-token `Bearer`, proxy HTTPS para certificado autoassinado, rota `/health` e gravação de logs em JSON
-sem vazamento de credenciais em `/persistent/logs`).
+2. Executa os testes automatizados locais (recusa de inicialização sem `PROXY_API_KEY` ou com caracteres
+inválidos, validação do token `Bearer`, proxy HTTPS para certificado autoassinado, rota `/health`, resposta
+`404` para rotas desconhecidas e gravação de logs em JSON sem vazamento de credenciais em `/persistent/logs`).
 3. Salva a imagem em `llm-proxy/dist/llm-proxy.tar` via `docker save`.
 4. Gera uma `PROXY_API_KEY` aleatória segura e exibe na tela a porta e o bloco de variáveis de
 ambiente (`VARIAVEL=valor`, uma por linha) prontos para copiar e colar na interface web do servidor
@@ -114,18 +130,25 @@ institucional, além dos comandos `curl` de verificação.
 
 | Variável | Padrão | Obrigatória | Descrição |
 | :--- | :--- | :---: | :--- |
-| `PROXY_API_KEY` | *(gerada pelo `build.sh`)* | **Sim** | Token exigido no header `Authorization: Bearer <PROXY_API_KEY>` em `/v1/*` |
+| `PROXY_API_KEY` | *(gerada pelo `build.sh`)* | **Sim** | Token exigido no header `Authorization: Bearer <PROXY_API_KEY>` em `/v1/*` (não pode conter espaços, aspas `"` nem barra invertida `\`) |
 | `PORT` | `8080` | Não | Porta interna do Nginx (deve coincidir com o campo de porta na interface web) |
 | `UPSTREAM_URL` | `https://llm-internal.softex:9001` | Não | Endereço interno da LLM institucional |
-| `UPSTREAM_API_KEY` | `anything` | Não | Token repassado ao servidor interno no header `Authorization` |
+| `UPSTREAM_API_KEY` | `anything` *(via `entrypoint.sh`)* | Não | Token repassado ao servidor interno no header `Authorization` |
 | `PROXY_TIMEOUT` | `300s` | Não | Tempo limite de leitura e envio para a LLM |
 | `LOG_DIR` | `/persistent/logs` | Não | Diretório onde `access.log` (JSON Lines) e `error.log` são persistidos |
 | `CLIENT_MAX_BODY_SIZE` | `20m` | Não | Tamanho máximo permitido para o corpo das requisições |
 
 #### Rotas expostas pelo container
 
-- `GET /health` — retorna `{"status":"ok"}` (`200 OK`) sem exigir autenticação, útil para validar a porta pública dinâmica atribuída ao container.
+- `/health` (consultada normalmente via `GET /health`) — retorna `{"status":"ok"}` (`200 OK`) sem exigir autenticação, útil para validar a porta pública dinâmica atribuída ao container (no Nginx, a rota responde `200` para qualquer método HTTP).
 - `/v1/*` — exige `Authorization: Bearer <PROXY_API_KEY>` e encaminha as chamadas para `${UPSTREAM_URL}/v1/*`.
+
+> **Aviso de segurança:** O acesso ao container institucional via
+> `http://devel-llm.eastus.cloudapp.azure.com:<PORTA>/v1` utiliza HTTP em texto claro. Tanto o token
+> `LLM_API_KEY` quanto o conteúdo dos documentos enviados (`.docx` e amostras `.xlsx`) trafegam sem
+> criptografia TLS até o proxy — evite enviar dados pessoais reais ou documentos sigilosos e não reutilize
+> tokens sensíveis. Além disso, o `llm-proxy` não aplica *rate limiting* nem rotação automática de logs em
+> `/persistent/logs`.
 
 ### Configuração da Aplicação (`.env`)
 
@@ -143,12 +166,12 @@ cp .env.example .env
 
 | Variável | Padrão | Obrigatória | Descrição |
 | :--- | :--- | :---: | :--- |
-| `LLM_API_KEY` | — | **Sim** | Chave de autenticação enviada ao provedor (`PROXY_API_KEY` no caso do `llm-proxy`, ou qualquer valor não vazio para Ollama local) |
+| `LLM_API_KEY` | — | **Sim** | Chave de autenticação enviada ao provedor (`PROXY_API_KEY` no caso do `llm-proxy`, ou qualquer valor não vazio para Ollama local). Deve conter apenas caracteres ASCII e nenhuma quebra de linha (`\r`/`\n`) |
 | `LLM_PROXY_PORT` | — | Condicional | Porta pública (`1`..`65535`) atribuída ao container `llm-proxy`. Quando `LLM_BASE_URL` não é definida na mesma fonte, compõe automaticamente `http://devel-llm.eastus.cloudapp.azure.com:<LLM_PROXY_PORT>/v1` |
-| `LLM_BASE_URL` | *(composta via `LLM_PROXY_PORT`)* | Condicional | URL base (`http://` ou `https://`) da API compatível com OpenAI. Tem precedência sobre `LLM_PROXY_PORT` dentro da mesma fonte (`.env` ou ambiente; variáveis de ambiente sempre sobrescrevem o `.env`) e não pode ficar vazia se declarada |
-| `LLM_MODEL` | `qwen3.5:9b-q4_K_M` | Não | Identificador do modelo utilizado nas chamadas de chat/completions |
-| `LLM_TIMEOUT` | `300` | Não | Tempo limite por requisição em segundos (número positivo) |
-| `LLM_VERIFY_SSL` | `true` | Não | Verifica certificados TLS/HTTPS (`true`/`1`/`yes`/`sim`/`s`/`y` ou `false`/`0`/`no`/`nao`/`não`/`n`) |
+| `LLM_BASE_URL` | *(composta via `LLM_PROXY_PORT`)* | Condicional | URL base (`http://` ou `https://`, sem `?`, `#`, espaços ou caracteres de controle) da API compatível com OpenAI. Tem precedência sobre `LLM_PROXY_PORT` dentro da mesma fonte (`.env` ou ambiente; variáveis de ambiente sempre sobrescrevem o `.env`) e gera erro se declarada vazia |
+| `LLM_MODEL` | `qwen3.5:9b-q4_K_M` | Não | Identificador do modelo utilizado nas chamadas de chat/completions (se vazia, assume o padrão) |
+| `LLM_TIMEOUT` | `300` | Não | Tempo limite por requisição em segundos (número finito positivo; se vazia, assume o padrão) |
+| `LLM_VERIFY_SSL` | `true` | Não | Verifica certificados TLS/HTTPS (`true`/`1`/`yes`/`sim`/`s`/`y` ou `false`/`0`/`no`/`nao`/`não`/`n`; se vazia, assume `true`) |
 
 #### Exemplo 1 — Uso com a LLM Institucional (`llm-proxy`)
 
@@ -170,7 +193,8 @@ LLM_API_KEY=ollama
 LLM_MODEL=qwen3.5:9b-q4_K_M
 ```
 
-*(O arquivo `.env` também suporta interpolação `${VAR}` do `python-dotenv` e nunca modifica o `os.environ` global do processo.)*
+*(O arquivo `.env` suporta interpolação `${VAR}` no estilo `python-dotenv` de forma isolada, sem
+mutar o `os.environ` global do processo.)*
 
 ## Exemplos de Entrada e Saída
 
@@ -200,10 +224,14 @@ pytest -m llm -v
 
 A execução padrão do `pytest` (configurada em `pytest.ini`) desabilita os marcadores `llm` e
 `e2e` e ativa `--random-order` para detectar dependências ocultas de ordem entre testes. A suíte
-offline cobre o núcleo de orquestração, leitura de `.env`, cliente HTTP mockado e manipulação de
-arquivos `.docx`/`.xlsx` com renderização via `docxtpl`.
+offline cobre regras compartilhadas de template, orquestração (`GeradorTemplates`), validador estrito de
+JSON (`ValidadorMapeamentoJSON`), leitura de `.env`, cliente HTTP mockado e manipulação de arquivos
+`.docx`/`.xlsx` com renderização via `docxtpl`.
 
-*(Os testes de prompt e o teste ponta a ponta `pytest -m e2e` da CLI serão habilitados à medida que os demais módulos forem concluídos.)*
+*(No estágio atual, `pytest` apresenta `xfail`s esperados para cenários integrados que aguardam a
+implementação de `nucleo/prompts.py` e para o teste canário de compatibilidade com `python-docx`/`docxtpl`
+em arquivos do LibreOffice. O teste ponta a ponta `pytest -m e2e` da CLI será habilitado ao concluir
+`prompts.py`, `composicao.py` e `cli/`.)*
 
 ## Limitações Conhecidas (Técnicas)
 
@@ -220,16 +248,18 @@ ou do Jinja (`true`, `false`, `none`, `self`). Por exemplo, usar `Nome_Responsav
 `Responsável`, `Nome do Responsavel` ou `Nome-Responsavel`. O suporte a nomes de colunas Unicode
 (com acentuação e normalização `NFC`) está previsto para iterações futuras.
 - **Interface de linha de comando (CLI) para persona leiga:** por se tratar de um projeto de estudo
-em fase inicial, a ferramenta é operada via linha de comando (CLI), embora a usuária-alvo (como a
-persona Ana) em tese não tenha familiaridade técnica para executar programas em terminal. A
-interface gráfica está prevista para etapas futuras.
-- **Preservação de formatação do Word:** a substituição atual cobre parágrafos do corpo (inclusive
-divididos em múltiplos `runs`, herdando a formatação básica do run inicial) e tabelas (incluindo
-células mescladas e subtabelas aninhadas), mas não contempla cabeçalhos, rodapés, caixas de texto
-nem formatações visuais complexas — itens previstos para uma iteração dedicada.
-- **Tempo de execução (desempenho):** não há garantia nem validação de tempo máximo de resposta do
-processamento nesta iteração; critérios de desempenho e *timeout* serão tratados em uma iteração
-futura.
+em fase inicial, a ferramenta é operada via linha de comando (CLI), embora a usuária-alvo (representada
+pela persona Ana, secretária escolar sem experiência em programação ou terminal) não tenha perfil técnico.
+Uma interface gráfica está prevista para etapas futuras.
+- **Preservação de formatação do Word:** a substituição atual cobre o corpo do documento na ordem natural
+de leitura — parágrafos (inclusive divididos em múltiplos `runs`, herdando a formatação do run inicial),
+`<w:hyperlink>`, elementos especiais no run (`<w:drawing>`, `<w:br>`, `<w:tab>`) e tabelas (incluindo
+células mescladas e subtabelas aninhadas). Ficam fora de escopo nesta etapa cabeçalhos, rodapés, notas
+de rodapé/fim, comentários, caixas de texto, trechos atravessando quebras de parágrafo e formatações
+visuais complexas — itens previstos para uma iteração dedicada.
+- **Tempo de execução e latência (SLA):** há *timeouts* configuráveis para requisições HTTP (`LLM_TIMEOUT`
+e `PROXY_TIMEOUT`), mas não há garantia nem validação de tempo máximo total de resposta ou metas de
+desempenho nesta iteração; critérios de latência e performance serão tratados futuramente.
 
 ---
 
