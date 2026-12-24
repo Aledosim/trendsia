@@ -36,6 +36,12 @@ def _interpolar_valor_dotenv(
     valores_anteriores: Mapping[str, str],
     ambiente: Mapping[str, str],
 ) -> str:
+    """Resolve referências `${VAR}` apenas contra chaves anteriores do `.env` e `ambiente`.
+
+    Não usamos `dotenv_values(..., interpolate=True)` porque o `python-dotenv`
+    lê diretamente `os.environ`, vazando variáveis reais do host mesmo quando um
+    `environ` isolado é injetado.
+    """
     env_interpolacao: dict[str, str | None] = {}
     env_interpolacao.update(valores_anteriores)
     env_interpolacao.update(ambiente)
@@ -58,6 +64,7 @@ def _carregar_dotenv(
             return {}
 
     try:
+        # `interpolate=False` evita que o python-dotenv consulte `os.environ` do processo.
         bruto = dotenv_values(alvo, encoding="utf-8", interpolate=False)
     except (OSError, UnicodeDecodeError) as exc:
         raise ConfiguracaoError(f"Não foi possível ler o arquivo .env '{alvo}': {exc}") from exc
@@ -155,7 +162,13 @@ def carregar_configuracao_llm(
     caminho_env: Path | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> ConfiguracaoLLM:
-    """Lê variáveis de ambiente e arquivo .env e retorna uma ConfiguracaoLLM válida."""
+    """Lê variáveis de ambiente e `.env` e retorna uma `ConfiguracaoLLM` validada.
+
+    Quando `caminho_env` é `None`, procura `.env` no diretório de trabalho atual
+    e segue normalmente se não existir; quando informado explicitamente, exige
+    que seja um arquivo legível. Variáveis em `environ` têm precedência sobre o
+    `.env`, e `LLM_BASE_URL` tem precedência sobre `LLM_PROXY_PORT` na mesma fonte.
+    """
     ambiente = os.environ if environ is None else environ
     valores_env = _carregar_dotenv(caminho_env, ambiente)
 

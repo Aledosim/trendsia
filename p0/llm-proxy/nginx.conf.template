@@ -1,3 +1,4 @@
+# Tokens longos em PROXY_API_KEY exigem bucket maior que o padrão de 64 bytes no Nginx.
 map_hash_bucket_size 256;
 
 log_format proxy_json escape=json
@@ -50,9 +51,11 @@ server {
         }
 
         proxy_pass ${UPSTREAM_URL}/v1/;
+        # O upstream institucional usa certificado interno autoassinado.
         proxy_ssl_verify off;
         proxy_ssl_server_name on;
 
+        # HTTP/1.1 sem Connection: close e sem buffering para suportar respostas longas/streaming.
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Host $proxy_host;

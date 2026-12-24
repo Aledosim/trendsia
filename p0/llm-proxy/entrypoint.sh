@@ -15,6 +15,8 @@ case "${PROXY_API_KEY}" in
 esac
 
 export PORT="${PORT:-8080}"
+# O nginx.conf.template já adiciona "/v1/" ao final de UPSTREAM_URL.
+# Normaliza a URL removendo "/" ou "/v1" do fim caso venham na variável de ambiente.
 UPSTREAM_RAW="${UPSTREAM_URL:-https://llm-internal.softex:9001}"
 UPSTREAM_RAW="${UPSTREAM_RAW%/}"
 export UPSTREAM_URL="${UPSTREAM_RAW%/v1}"

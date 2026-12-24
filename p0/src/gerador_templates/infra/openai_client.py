@@ -117,7 +117,11 @@ def _validar_model(valor: object) -> str:
 
 
 class OpenAILLMClient:
-    """Cliente OpenAI-compatível com retentativas explícitas e tradução de erros."""
+    """Cliente OpenAI-compatível com retentativas explícitas e tradução de erros.
+
+    Gerencia um pool HTTP subjacente (`httpx`); recomenda-se usar como *context
+    manager* (`with OpenAILLMClient(...) as client:`) ou chamar `close()` ao final.
+    """
 
     def __init__(
         self,
@@ -132,6 +136,7 @@ class OpenAILLMClient:
         espera_entre_tentativas: float = 1.0,
         on_retentativa: CallbackRetentativa | None = None,
     ) -> None:
+        """Valida parâmetros de conexão/retentativa e inicializa o cliente `OpenAI`."""
         base_url_validada = _validar_base_url(base_url)
         api_key_validada = _validar_api_key(api_key)
         self.model = _validar_model(model)
@@ -190,7 +195,13 @@ class OpenAILLMClient:
         self.close()
 
     def completar(self, system_prompt: str, user_prompt: str) -> str:
-        """Envia prompts à LLM e retorna a resposta bruta, notificando eventuais retentativas."""
+        """Envia prompts à LLM e retorna o texto bruto da resposta.
+
+        Retenta automaticamente apenas falhas transitórias (HTTP 5xx, 408, 429,
+        timeout e erro de conexão sem causa SSL), notificando `on_retentativa`.
+        Erros definitivos (como HTTP 401, falha SSL ou truncamento por
+        `finish_reason == "length"`) falham imediatamente com `LLMError`.
+        """
         for tentativa in range(1, self.max_tentativas + 1):
             try:
                 return self._executar_chamada(system_prompt, user_prompt)
@@ -224,6 +235,8 @@ class OpenAILLMClient:
                 f"Tempo limite excedido ({self.timeout}s) ao aguardar resposta da LLM."
             ) from exc
         except APIConnectionError as exc:
+            # O SDK `openai` encapsula falhas TLS/SSL dentro de `APIConnectionError`;
+            # erros de certificado não são transitórios e devem falhar imediatamente.
             if _contem_erro_ssl(exc):
                 raise LLMError(
                     "Falha de verificação do certificado SSL ao conectar ao serviço de LLM."

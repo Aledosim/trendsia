@@ -10,6 +10,8 @@ from gerador_templates.nucleo.erros import DocumentoError
 
 _PALAVRAS_RESERVADAS_JINJA = frozenset({"true", "false", "none", "self"})
 _REGEX_CARACTERE_PALAVRA = re.compile(r"\w")
+# Em textos Unicode NFD, acentos vêm como marcas combinantes (ex.: \u0300-\u036f)
+# logo após a letra base; incluí-las na fronteira negativa evita casar "a" antes de "´".
 _SUFIXO_FRONTEIRA_PALAVRA = r"(?![\w\u0300-\u036f])"
 
 
@@ -70,13 +72,17 @@ def formatar_placeholder(
 
 
 def _eh_caractere_palavra_ou_marca(caractere: str) -> bool:
+    """Retorna True para caractere de palavra (`\\w`) ou marca diacrítica Unicode (`M*`)."""
     return bool(_REGEX_CARACTERE_PALAVRA.fullmatch(caractere)) or unicodedata.category(
         caractere
     ).startswith("M")
 
 
 def montar_padrao_trecho(trecho: str) -> str:
-    """Constrói a subexpressão regex literal para `trecho` com fronteiras de palavra."""
+    """Constrói a subexpressão regex literal para `trecho` com fronteiras de palavra.
+
+    Pré-condição: `trecho` deve ser não vazio (indexa `trecho[0]` e `trecho[-1]`).
+    """
     prefixo = r"(?<!\w)" if _eh_caractere_palavra_ou_marca(trecho[0]) else ""
     sufixo = _SUFIXO_FRONTEIRA_PALAVRA if _eh_caractere_palavra_ou_marca(trecho[-1]) else ""
     return f"{prefixo}{re.escape(trecho)}{sufixo}"
@@ -122,7 +128,11 @@ def substituir_trechos_texto(texto: str, mapeamento: Mapping[str, str]) -> str:
 
 
 def validar_caminho_saida(caminho_entrada: Path, caminho_saida: Path) -> None:
-    """Valida que `caminho_saida` não é diretório nem coincide com `caminho_entrada`."""
+    """Valida que `caminho_saida` não é diretório nem coincide com `caminho_entrada`.
+
+    Consulta metadados do sistema de arquivos (`is_dir()` e `resolve()`) para
+    falhar rápido antes da leitura dos documentos e da chamada à LLM.
+    """
     if caminho_saida.is_dir():
         raise DocumentoError(
             f"O caminho de saída aponta para um diretório: {caminho_saida}"

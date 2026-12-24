@@ -42,23 +42,34 @@ class ResultadoGeracao:
 class LLMClient(Protocol):
     """Contrato mínimo para comunicação com um provedor de LLM."""
 
-    def completar(self, system_prompt: str, user_prompt: str) -> str: ...
+    def completar(self, system_prompt: str, user_prompt: str) -> str:
+        """Envia os prompts de sistema e usuário à LLM e retorna o texto bruto da resposta.
+
+        Deve levantar `LLMError` em falhas de transporte, autenticação ou resposta inválida.
+        """
+        ...
 
 
 @runtime_checkable
 class RepositorioDocumentos(Protocol):
     """Contrato de entrada e saída para leitura de documentos/planilhas e gravação do template."""
 
-    def ler_docx(self, caminho: Path) -> str: ...
+    def ler_docx(self, caminho: Path) -> str:
+        """Lê o texto do `.docx` de entrada ou levanta `DocumentoError` se inválido/vazio."""
+        ...
 
-    def ler_planilha(self, caminho: Path) -> DadosPlanilha: ...
+    def ler_planilha(self, caminho: Path) -> DadosPlanilha:
+        """Lê cabeçalho e amostras da planilha `.xlsx` ou levanta `DocumentoError`."""
+        ...
 
     def salvar_template(
         self,
         caminho_entrada: Path,
         mapeamento: dict[str, str],
         caminho_saida: Path,
-    ) -> None: ...
+    ) -> None:
+        """Aplica `mapeamento` sobre `caminho_entrada` e grava o template em `caminho_saida`."""
+        ...
 
 
 @runtime_checkable
@@ -70,7 +81,9 @@ class ExtratorMapeamento(Protocol):
         texto_base: str,
         dados_planilha: DadosPlanilha,
         erro_anterior: str | None = None,
-    ) -> str: ...
+    ) -> str:
+        """Solicita à LLM o mapeamento JSON, incluindo `erro_anterior` em retentativas."""
+        ...
 
 
 @runtime_checkable
@@ -82,4 +95,9 @@ class ValidadorMapeamento(Protocol):
         resposta_bruta: str,
         texto_base: str,
         colunas: tuple[str, ...],
-    ) -> dict[str, str]: ...
+    ) -> dict[str, str]:
+        """Limpa, parseia e valida `resposta_bruta`, retornando `{trecho: coluna}`.
+
+        Deve levantar `ValidacaoMapeamentoError` se o JSON ou o mapeamento for inválido.
+        """
+        ...

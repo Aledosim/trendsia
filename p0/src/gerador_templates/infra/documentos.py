@@ -248,9 +248,10 @@ def _substituir_em_paragrafo(
     1. Coleta os runs diretos e de hyperlinks, construindo o texto linear e os
        segmentos XML correspondentes.
     2. Executa `padrao.finditer` sobre o texto completo do parágrafo.
-    3. Percorre os matches em ordem reversa para manter válidos os offsets dos
-       segmentos ainda não editados, trocando apenas os nós textuais atingidos
-       sem apagar elementos irmãos no run (como `<w:drawing>` ou `<w:br>`).
+    3. Percorre os matches em ordem reversa para que múltiplas edições dentro
+       de um mesmo nó `<w:t>` não desloquem os offsets dos matches anteriores
+       naquele nó, alterando apenas os nós textuais atingidos sem apagar
+       elementos irmãos no run (como `<w:drawing>`).
     """
     runs = _coletar_runs_incluindo_hyperlinks(paragrafo)
     if not runs:
@@ -262,8 +263,8 @@ def _substituir_em_paragrafo(
         return
 
     # Percorremos os matches de trás para frente (do fim do parágrafo para o início)
-    # para que a alteração de comprimento em um match não desloque os índices dos
-    # matches anteriores que ainda faltam substituir.
+    # para que múltiplas substituições dentro de um mesmo nó `<w:t>` não invalidem
+    # os offsets de `corte_inicio`/`corte_fim` dos matches anteriores nesse mesmo nó.
     for match in reversed(matches):
         placeholder = formatar_placeholder(
             mapeamento[match.group(0)],
@@ -295,8 +296,9 @@ def _substituir_em_paragrafo(
         else:
             # Para segmentos diferentes, mantém o trecho anterior ao match ([:corte_inicio])
             # colocando o placeholder no segmento inicial (herdando a formatação do run).
-            # Esvazia os segmentos intermediários preservando nós não textuais dos runs e
-            # mantém o trecho posterior ([corte_fim:]) no segmento final.
+            # Esvazia os segmentos intermediários (removendo eventuais nós especiais
+            # consumidos pelo match, como `<w:tab>`/`<w:br>`, enquanto preserva irmãos
+            # não textuais do run como `<w:drawing>`) e mantém [corte_fim:] no final.
             texto_inicio = (
                 (seg_inicio.elemento.text or "")
                 if seg_inicio.eh_texto_w_t
@@ -344,6 +346,7 @@ class RepositorioDocumentosLocal:
         return self._max_amostras
 
     def ler_docx(self, caminho: Path) -> str:
+        """Lê todos os parágrafos e tabelas do `.docx` na ordem natural do documento."""
         documento = _abrir_docx(caminho, "documento .docx")
         textos = [paragrafo.text for paragrafo in _iterar_todos_paragrafos(documento)]
         texto_completo = "\n".join(textos)
@@ -352,6 +355,7 @@ class RepositorioDocumentosLocal:
         return texto_completo
 
     def ler_planilha(self, caminho: Path) -> DadosPlanilha:
+        """Lê o cabeçalho validado e até `max_amostras` linhas de dados da aba ativa `.xlsx`."""
         _validar_arquivo_legivel(caminho, "planilha .xlsx")
         workbook: openpyxl.Workbook | None = None
         try:
@@ -421,6 +425,7 @@ class RepositorioDocumentosLocal:
         mapeamento: dict[str, str],
         caminho_saida: Path,
     ) -> None:
+        """Substitui `mapeamento` sobre `caminho_entrada` e grava atomicamente em `caminho_saida`."""
         validar_caminho_saida(caminho_entrada, caminho_saida)
 
         padrao, mapeamento_normalizado = _compilar_regex_e_normalizar_mapeamento(mapeamento)

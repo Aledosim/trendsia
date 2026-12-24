@@ -114,6 +114,7 @@ def _separar_linguagem_e_conteudo(bloco: str) -> tuple[str, str]:
 
 
 def _eh_bloco_json_valido(trecho_bloco: str) -> bool:
+    """Indica se o conteúdo interno de uma cerca Markdown forma um JSON válido."""
     _, conteudo = _separar_linguagem_e_conteudo(trecho_bloco)
     if not conteudo:
         return False
@@ -145,6 +146,8 @@ def _extrair_bloco_markdown(texto: str) -> str:
             "Cerca Markdown não fechada na resposta JSON da LLM."
         )
 
+    # Se o primeiro ` ``` ` encontrado pertencer a uma string literal dentro do JSON,
+    # o trecho até ali não fecha um JSON válido; avançamos para o último ` ``` ` real.
     if "```" in texto_limpo[fechamento + 3 :] and not _eh_bloco_json_valido(
         texto_limpo[inicio + 3 : fechamento]
     ):
@@ -254,9 +257,9 @@ def _validar_coluna(
 def _validar_trechos_nao_sombreados(mapeamento: dict[str, str], texto_base: str) -> None:
     """Garante que nenhum trecho do mapeamento seja completamente sombreado na passagem única.
 
-    Simula a mesma regex combinada (ordenada por comprimento decrescente) usada
-    em `infra/documentos.py` e rejeita trechos que nunca chegam a casar por
-    estarem contidos ou sobrepostos por outro trecho vencedor.
+    Usa `compilar_padrao_mapeamento` de `nucleo/regras_template.py` (mesma regex
+    combinada aplicada na substituição do documento) e rejeita trechos que nunca
+    chegam a casar por estarem contidos ou sobrepostos por outro trecho vencedor.
     """
     if len(mapeamento) <= 1:
         return
@@ -288,6 +291,13 @@ class ValidadorMapeamentoJSON:
         texto_base: str,
         colunas: tuple[str, ...],
     ) -> dict[str, str]:
+        """Limpa, parseia e valida o mapeamento JSON retornado pela LLM.
+
+        Compara trechos contra `texto_base` após normalização Unicode `NFC`,
+        garante existência das colunas e ausência de sombreamento. Levanta
+        `TypeError`/`ValueError` para argumentos inválidos do chamador e
+        `ValidacaoMapeamentoError` para falhas na resposta da LLM.
+        """
         _validar_argumentos(resposta_bruta, texto_base, colunas)
         conteudo_json = _extrair_conteudo_json(resposta_bruta)
         dados = _parsear_objeto_json(conteudo_json)

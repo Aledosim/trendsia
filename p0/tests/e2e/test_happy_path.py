@@ -48,8 +48,9 @@ def test_happy_path(
     # sem espaços em branco: Nome_Aluno, Nome_Responsavel, Faltas e Disciplina.
 
     # 1. Antes do primeiro uso, Ana configura o acesso ao serviço de LLM
-    # seguindo as instruções da documentação (definindo URL, chave de API e modelo
-    # em um arquivo .env na raiz do projeto ou como variáveis de ambiente).
+    # seguindo as instruções da documentação (definindo LLM_API_KEY e
+    # LLM_PROXY_PORT ou LLM_BASE_URL — e LLM_MODEL opcional — no .env ou
+    # como variáveis de ambiente).
 
     # 2. Na linha de comando, ela fornece um documento Word com o texto
     # de um bilhete que já produziu, a planilha e o caminho de saída (--saida).

@@ -35,6 +35,7 @@ def _validar_on_progresso(callback: object) -> CallbackProgresso | None:
 
 
 def _resumir_erro_validacao(exc: ValidacaoMapeamentoError) -> str:
+    """Normaliza e limita o motivo de falha para evitar ecoar payloads longos no prompt e na UI."""
     mensagem = str(exc).strip() or "Erro de validação no mapeamento."
     if len(mensagem) > _LIMITE_ERRO_RETENTATIVA:
         return mensagem[: _LIMITE_ERRO_RETENTATIVA - 3] + "..."
@@ -75,7 +76,12 @@ class GeradorTemplates:
         xlsx_entrada: Path,
         docx_saida: Path,
     ) -> ResultadoGeracao:
-        """Executa o fluxo completo de geração de template e retorna o resumo."""
+        """Executa o fluxo completo de geração de template e retorna `ResultadoGeracao`.
+
+        Pré-valida `docx_saida` antes de ler arquivos ou chamar a LLM, retenta
+        exclusivamente `ValidacaoMapeamentoError` (até `max_tentativas`) e propaga
+        `DocumentoError` e `LLMError` imediatamente sem gravar saída.
+        """
         validar_caminho_saida(docx_entrada, docx_saida)
 
         texto_base = self._documentos.ler_docx(docx_entrada)

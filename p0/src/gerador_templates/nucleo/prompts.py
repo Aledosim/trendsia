@@ -15,4 +15,5 @@ class ExtratorMapeamentoLLM:
         dados_planilha: DadosPlanilha,
         erro_anterior: str | None = None,
     ) -> str:
+        """Stub pendente de implementação: montará os prompts e chamará `self._llm_client`."""
         return None  # type: ignore[return-value]
