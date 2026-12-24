@@ -121,10 +121,6 @@ class TestContratosColaboradoresReais:
         assert_satisfaz_protocolo(validador, ValidadorMapeamento)
 
 
-@pytest.mark.xfail(
-    reason="Falta implementar nucleo/prompts.py (ExtratorMapeamentoLLM)",
-    strict=True,
-)
 class TestFluxoIntegradoComArquivosReais:
     def test_gera_template_docx_limpando_resposta_llm_e_preservando_fronteiras_de_palavra(
         self,
@@ -266,10 +262,6 @@ class TestFluxoIntegradoComArquivosReais:
         ]
 
 
-@pytest.mark.xfail(
-    reason="Falta implementar nucleo/prompts.py (ExtratorMapeamentoLLM)",
-    strict=True,
-)
 class TestRetentativaIntegradaDeValidacao:
     def test_recupera_quando_llm_usa_coluna_inexistente_reenviando_erro_no_prompt(
         self,
@@ -343,10 +335,6 @@ class TestRetentativaIntegradaDeValidacao:
         assert not docx_saida.exists()
 
 
-@pytest.mark.xfail(
-    reason="Falta implementar nucleo/prompts.py (ExtratorMapeamentoLLM)",
-    strict=True,
-)
 class TestPropagacaoDeLLMErrorIntegrado:
     def test_propaga_llm_error_sem_retentar_e_sem_criar_arquivo_de_saida(
         self,
