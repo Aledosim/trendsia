@@ -172,6 +172,7 @@ cp .env.example .env
 | `LLM_MODEL` | `qwen3.5:9b-q4_K_M` | Não | Identificador do modelo utilizado nas chamadas de chat/completions (se vazia, assume o padrão) |
 | `LLM_TIMEOUT` | `300` | Não | Tempo limite por requisição em segundos (número finito positivo; se vazia, assume o padrão) |
 | `LLM_VERIFY_SSL` | `true` | Não | Verifica certificados TLS/HTTPS (`true`/`1`/`yes`/`sim`/`s`/`y` ou `false`/`0`/`no`/`nao`/`não`/`n`; se vazia, assume `true`) |
+| `LLM_REASONING_EFFORT` | *(não enviado)* | Não | Nível de raciocínio opcional enviado ao provedor (ex.: `none`, `low`, `medium`, `high`) |
 
 #### Exemplo 1 — Uso com a LLM Institucional (`llm-proxy`)
 
@@ -218,20 +219,17 @@ Com o ambiente virtual ativado e as dependências de desenvolvimento instaladas
 # Suíte padrão offline (unitários em tests/unit/ e integração sem rede em tests/integration/)
 pytest
 
-# Smoke test de integração contra a LLM real configurada no .env
+# Testes de integração contra a LLM real configurada no .env
 pytest -m llm -v
 ```
 
 A execução padrão do `pytest` (configurada em `pytest.ini`) desabilita os marcadores `llm` e
 `e2e` e ativa `--random-order` para detectar dependências ocultas de ordem entre testes. A suíte
-offline cobre regras compartilhadas de template, orquestração (`GeradorTemplates`), validador estrito de
-JSON (`ValidadorMapeamentoJSON`), leitura de `.env`, cliente HTTP mockado e manipulação de arquivos
-`.docx`/`.xlsx` com renderização via `docxtpl`.
+offline cobre regras compartilhadas de template, montagem de prompts (`ExtratorMapeamentoLLM`),
+orquestração (`GeradorTemplates`), validador estrito de JSON (`ValidadorMapeamentoJSON`), leitura de
+`.env`, cliente HTTP mockado e manipulação de arquivos `.docx`/`.xlsx` com renderização via `docxtpl`.
 
-*(No estágio atual, `pytest` apresenta `xfail`s esperados para cenários integrados que aguardam a
-implementação de `nucleo/prompts.py` e para o teste canário de compatibilidade com `python-docx`/`docxtpl`
-em arquivos do LibreOffice. O teste ponta a ponta `pytest -m e2e` da CLI será habilitado ao concluir
-`prompts.py`, `composicao.py` e `cli/`.)*
+*(O teste ponta a ponta `pytest -m e2e` da CLI será habilitado à medida que o módulo de CLI for concluído.)*
 
 ## Limitações Conhecidas (Técnicas)
 
