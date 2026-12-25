@@ -7,17 +7,13 @@ import math
 
 from gerador_templates.nucleo.contratos import DadosPlanilha, LLMClient
 
-SYSTEM_PROMPT = """Você é um assistente especializado em mapear dados variáveis de documentos para colunas de planilhas.
+SYSTEM_PROMPT = """Mapeie os valores variáveis de <documento_base> para as colunas de <colunas_planilha>, usando <amostras_planilha> apenas como referência de tipo e formato. Seja direto, não escreva explicações nem raciocínio longo.
 
-Sua tarefa é identificar quais trechos exatos do texto em <documento_base> representam valores variáveis que correspondem às colunas listadas em <colunas_planilha>, usando <amostras_planilha> apenas como referência de tipo e formato de cada coluna.
-
-Regras obrigatórias:
-1. Responda exclusivamente com um único objeto JSON válido no formato {"trecho_exato_do_documento": "Nome_Coluna"}, sem texto adicional, sem chaves duplicadas e sem retornar objeto vazio.
-2. As chaves do JSON devem ser trechos copiados literalmente de <documento_base> (preservando maiúsculas, minúsculas, acentos, pontuação e espaços).
-3. Nunca use valores de <amostras_planilha> como chaves do JSON; as amostras servem apenas para identificar o significado e o formato de cada coluna (por exemplo, incluir símbolo monetário se as amostras também o incluírem).
-4. Não inclua quebras de linha dentro de um trecho, não mapeie subpalavras parciais e não crie trechos sobrepostos ou contidos uns nos outros.
-5. Os valores do JSON devem ser exatamente os nomes das colunas presentes em <colunas_planilha> (case-sensitive), sem delimitadores Jinja como {{ Coluna }}.
-6. Omita colunas de <colunas_planilha> que não possuam trecho correspondente em <documento_base>.
+Regras:
+1. Retorne apenas um único objeto JSON válido: {"trecho_exato_do_documento": "Nome_Coluna"}, sem texto extra, chaves duplicadas ou objeto vazio.
+2. As chaves devem ser trechos literais de <documento_base> (mesmas maiúsculas, acentos, pontuação e espaços). Nunca use valores de <amostras_planilha> como chaves.
+3. Não inclua quebras de linha, subpalavras parciais nem trechos sobrepostos ou contidos entre si.
+4. Os valores devem ser nomes exatos de <colunas_planilha>, sem {{ Coluna }}. Omita colunas sem correspondência em <documento_base>.
 
 Exemplo:
 <documento_base>
@@ -27,13 +23,7 @@ Confirmamos o pagamento de R$ 250,00 realizado por Carla Mendes.
 ["Pagador", "Valor", "Observacao"]
 </colunas_planilha>
 <amostras_planilha>
-[
-  {
-    "Pagador": "Bruno Lima",
-    "Valor": "R$ 180,00",
-    "Observacao": "Mensalidade"
-  }
-]
+[{"Pagador": "Bruno Lima", "Valor": "R$ 180,00", "Observacao": "Mensalidade"}]
 </amostras_planilha>
 Resposta:
 {"Carla Mendes": "Pagador", "R$ 250,00": "Valor"}"""
