@@ -27,11 +27,10 @@ from openpyxl.utils.exceptions import InvalidFileException
 from gerador_templates.nucleo.contratos import DadosPlanilha
 from gerador_templates.nucleo.erros import DocumentoError
 from gerador_templates.nucleo.regras_template import (
-    compilar_padrao_mapeamento,
-    formatar_placeholder,
+    formatar_placeholder_match,
+    preparar_mapeamento_substituicao,
     validar_caminho_saida,
     validar_colunas,
-    validar_nome_coluna,
 )
 
 _TAG_W_T = qn("w:t")
@@ -85,22 +84,6 @@ def _validar_max_amostras(valor: object) -> int:
     if valor <= 0:
         raise ValueError("max_amostras deve ser maior que zero.")
     return valor
-
-
-def _compilar_regex_e_normalizar_mapeamento(
-    mapeamento: Mapping[str, str],
-) -> tuple[re.Pattern[str], dict[str, str]]:
-    """Valida/normaliza colunas do mapeamento e compila a regex única de substituição."""
-    if not mapeamento:
-        raise DocumentoError("O mapeamento de substituição não pode ser vazio.")
-
-    mapeamento_normalizado: dict[str, str] = {}
-    for trecho, coluna_bruta in mapeamento.items():
-        if not isinstance(trecho, str) or not trecho.strip():
-            raise DocumentoError("O mapeamento não pode conter trechos vazios ou não textuais.")
-        mapeamento_normalizado[trecho] = validar_nome_coluna(coluna_bruta)
-
-    return compilar_padrao_mapeamento(mapeamento_normalizado.keys()), mapeamento_normalizado
 
 
 def _iterar_paragrafos_tabela(tabela: Table, celulas_vistas: set[object]) -> Iterable[Paragraph]:
@@ -266,11 +249,7 @@ def _substituir_em_paragrafo(
     # para que múltiplas substituições dentro de um mesmo nó `<w:t>` não invalidem
     # os offsets de `corte_inicio`/`corte_fim` dos matches anteriores nesse mesmo nó.
     for match in reversed(matches):
-        placeholder = formatar_placeholder(
-            mapeamento[match.group(0)],
-            prefixo_chave=match.start() > 0 and texto_completo[match.start() - 1] == "{",
-            sufixo_chave=match.end() < len(texto_completo) and texto_completo[match.end()] == "}",
-        )
+        placeholder = formatar_placeholder_match(texto_completo, match, mapeamento)
 
         # Encontra o segmento onde começa e onde termina o trecho encontrado pela regex
         # (`match.end() - 1` aponta para o último caractere incluído no match).
@@ -428,7 +407,7 @@ class RepositorioDocumentosLocal:
         """Substitui `mapeamento` sobre `caminho_entrada` e grava atomicamente em `caminho_saida`."""
         validar_caminho_saida(caminho_entrada, caminho_saida)
 
-        padrao, mapeamento_normalizado = _compilar_regex_e_normalizar_mapeamento(mapeamento)
+        padrao, mapeamento_normalizado = preparar_mapeamento_substituicao(mapeamento)
         documento = _abrir_docx(caminho_entrada, "documento .docx de entrada")
 
         for paragrafo in _iterar_todos_paragrafos(documento):

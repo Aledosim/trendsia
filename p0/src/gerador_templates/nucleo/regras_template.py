@@ -105,8 +105,23 @@ def compilar_padrao_mapeamento(trechos: Iterable[str]) -> re.Pattern[str]:
     return re.compile("|".join(partes))
 
 
-def substituir_trechos_texto(texto: str, mapeamento: Mapping[str, str]) -> str:
-    """Substitui trechos exatos no texto por placeholders `{{ Coluna }}` em passagem única."""
+def formatar_placeholder_match(
+    texto: str,
+    match: re.Match[str],
+    mapeamento: Mapping[str, str],
+) -> str:
+    """Formata o placeholder do `match` tratando chaves `{`/`}` adjacentes em `texto`."""
+    return formatar_placeholder(
+        mapeamento[match.group(0)],
+        prefixo_chave=match.start() > 0 and texto[match.start() - 1] == "{",
+        sufixo_chave=match.end() < len(texto) and texto[match.end()] == "}",
+    )
+
+
+def preparar_mapeamento_substituicao(
+    mapeamento: Mapping[str, str],
+) -> tuple[re.Pattern[str], dict[str, str]]:
+    """Valida/normaliza colunas do mapeamento e compila a regex única de substituição."""
     if not mapeamento:
         raise DocumentoError("O mapeamento de substituição não pode ser vazio.")
 
@@ -116,13 +131,14 @@ def substituir_trechos_texto(texto: str, mapeamento: Mapping[str, str]) -> str:
             raise DocumentoError("O mapeamento não pode conter trechos vazios ou não textuais.")
         mapeamento_normalizado[trecho] = validar_nome_coluna(coluna_bruta)
 
-    padrao = compilar_padrao_mapeamento(mapeamento_normalizado.keys())
+    return compilar_padrao_mapeamento(mapeamento_normalizado.keys()), mapeamento_normalizado
+
+
+def substituir_trechos_texto(texto: str, mapeamento: Mapping[str, str]) -> str:
+    """Substitui trechos exatos no texto por placeholders `{{ Coluna }}` em passagem única."""
+    padrao, mapeamento_normalizado = preparar_mapeamento_substituicao(mapeamento)
     return padrao.sub(
-        lambda match: formatar_placeholder(
-            mapeamento_normalizado[match.group(0)],
-            prefixo_chave=match.start() > 0 and texto[match.start() - 1] == "{",
-            sufixo_chave=match.end() < len(texto) and texto[match.end()] == "}",
-        ),
+        lambda match: formatar_placeholder_match(texto, match, mapeamento_normalizado),
         texto,
     )
 

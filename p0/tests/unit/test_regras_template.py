@@ -10,7 +10,9 @@ from gerador_templates.nucleo.erros import DocumentoError
 from gerador_templates.nucleo.regras_template import (
     compilar_padrao_mapeamento,
     formatar_placeholder,
+    formatar_placeholder_match,
     montar_padrao_trecho,
+    preparar_mapeamento_substituicao,
     substituir_trechos_texto,
     trecho_existe_no_texto,
     validar_caminho_saida,
@@ -109,6 +111,17 @@ class TestFormatacaoEBuscaDeTrechos:
         padrao = compilar_padrao_mapeamento(["Silva", "Maria Silva"])
         matches = [m.group(0) for m in padrao.finditer("Prezada Maria Silva e Silva.")]
         assert matches == ["Maria Silva", "Silva"]
+
+    def test_formatar_placeholder_match_detecta_chaves_adjacentes_no_texto(self) -> None:
+        padrao, mapeamento = preparar_mapeamento_substituicao(
+            {"Maria": " Nome_Aluno\t", "Maria Silva": "Responsavel"}
+        )
+        assert mapeamento == {"Maria": "Nome_Aluno", "Maria Silva": "Responsavel"}
+
+        texto = "{Maria} e Maria Silva"
+        matches = list(padrao.finditer(texto))
+        placeholders = [formatar_placeholder_match(texto, match, mapeamento) for match in matches]
+        assert placeholders == [" {{- Nome_Aluno -}} ", "{{ Responsavel }}"]
 
 
 class TestSubstituicaoTextoPura:
