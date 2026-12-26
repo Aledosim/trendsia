@@ -30,6 +30,7 @@ Resposta:
 
 
 def _validar_texto_base(texto_base: object) -> str:
+    """Valida que `texto_base` é uma string não vazia."""
     if not isinstance(texto_base, str):
         raise TypeError("texto_base deve ser uma string.")
     if not texto_base.strip():
@@ -38,6 +39,7 @@ def _validar_texto_base(texto_base: object) -> str:
 
 
 def _validar_colunas(colunas: object) -> tuple[str, ...]:
+    """Valida que `colunas` é uma tupla não vazia de nomes únicos sem espaços nas bordas."""
     if not isinstance(colunas, tuple):
         raise TypeError("colunas deve ser uma tupla de strings.")
     if not colunas:
@@ -57,6 +59,7 @@ def _validar_colunas(colunas: object) -> tuple[str, ...]:
 
 
 def _validar_amostras(amostras: object) -> tuple[Mapping[str, object], ...]:
+    """Valida que `amostras` é uma tupla não vazia de mapeamentos."""
     if not isinstance(amostras, tuple):
         raise TypeError("amostras deve ser uma tupla de mapeamentos.")
     if not amostras:
@@ -68,6 +71,7 @@ def _validar_amostras(amostras: object) -> tuple[Mapping[str, object], ...]:
 
 
 def _validar_erro_anterior(erro_anterior: object) -> str | None:
+    """Valida e normaliza (`strip`) o feedback opcional de erro da tentativa anterior."""
     if erro_anterior is None:
         return None
     if not isinstance(erro_anterior, str):
@@ -79,6 +83,7 @@ def _validar_erro_anterior(erro_anterior: object) -> str | None:
 
 
 def _normalizar_valor_amostra(valor: object) -> object:
+    """Converte tipos de células da planilha (datas, Decimal, NaN/Inf) para JSON estrito."""
     if valor is None or isinstance(valor, bool | int | str):
         return valor
     if isinstance(valor, float):
@@ -132,6 +137,7 @@ class ExtratorMapeamentoLLM:
     """Constrói system_prompt e user_prompt e consulta o provedor de LLM."""
 
     def __init__(self, llm_client: LLMClient) -> None:
+        """Valida que `llm_client` satisfaz o protocolo `LLMClient`."""
         if not isinstance(llm_client, LLMClient) or not callable(
             getattr(llm_client, "completar", None)
         ):
@@ -144,6 +150,7 @@ class ExtratorMapeamentoLLM:
         dados_planilha: DadosPlanilha,
         erro_anterior: str | None = None,
     ) -> str:
+        """Monta o prompt do usuário e delega a extração bruta ao `LLMClient`."""
         user_prompt = montar_user_prompt(
             texto_base,
             dados_planilha,
