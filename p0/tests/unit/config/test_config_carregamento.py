@@ -88,6 +88,7 @@ class TestCarregamentoPorVariaveisDeAmbiente:
                 "LLM_MODEL": "llama3.1:8b",
                 "LLM_TIMEOUT": "45.5",
                 "LLM_VERIFY_SSL": "false",
+                "LLM_REASONING_EFFORT": "low",
             }
         )
 
@@ -97,6 +98,7 @@ class TestCarregamentoPorVariaveisDeAmbiente:
             model="llama3.1:8b",
             timeout=45.5,
             verify_ssl=False,
+            reasoning_effort="low",
         )
 
     def test_remove_espacos_tabs_e_quebras_de_linha_nas_extremidades(self) -> None:
@@ -107,6 +109,7 @@ class TestCarregamentoPorVariaveisDeAmbiente:
                 "LLM_MODEL": "  qwen3.5:9b-q4_K_M  ",
                 "LLM_TIMEOUT": " 120 ",
                 "LLM_VERIFY_SSL": "  false  ",
+                "LLM_REASONING_EFFORT": "  NONE\t",
             }
         )
 
@@ -116,6 +119,7 @@ class TestCarregamentoPorVariaveisDeAmbiente:
             model="qwen3.5:9b-q4_K_M",
             timeout=120.0,
             verify_ssl=False,
+            reasoning_effort="none",
         )
 
     def test_usa_os_environ_por_padrao_quando_environ_omitido_e_sem_dotenv(

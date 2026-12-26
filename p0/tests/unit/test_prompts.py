@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from gerador_templates.nucleo.contratos import DadosPlanilha, ExtratorMapeamento
+from gerador_templates.nucleo.contratos import DadosPlanilha, ExtratorMapeamento, LLMClient
 from gerador_templates.nucleo.erros import LLMError
 from gerador_templates.nucleo.prompts import (
     SYSTEM_PROMPT,
@@ -66,8 +66,10 @@ class FakeLLMClient:
 
 
 class TestContratoEArquitetura:
-    def test_extrator_satisfaz_protocolo_e_assinaturas(self) -> None:
-        extrator = ExtratorMapeamentoLLM(llm_client=FakeLLMClient())
+    def test_extrator_e_fake_satisfazem_protocolos_e_assinaturas(self) -> None:
+        cliente = FakeLLMClient()
+        extrator = ExtratorMapeamentoLLM(llm_client=cliente)
+        assert_satisfaz_protocolo(cliente, LLMClient)
         assert_satisfaz_protocolo(extrator, ExtratorMapeamento)
 
     @pytest.mark.parametrize(
@@ -307,18 +309,29 @@ class TestMontagemDePrompts:
         assert "Camila Moura" in prompt
         assert "<erro_anterior>" not in prompt
 
-    def test_serializa_tipos_especiais_de_planilha_e_projeita_na_ordem_das_colunas(self) -> None:
+    def test_serializa_tipos_especiais_de_planilha_e_projeta_na_ordem_das_colunas(self) -> None:
         amostra_original: dict[str, object] = {
             "Extra_Ignorada": "nao_deve_vazar",
             "Total": Decimal("1234.50"),
             "Ativo": True,
+            "Inativo": False,
+            "Quantidade": 42,
+            "Media": 3.5,
             "Data": date(2026, 8, 10),
             "Horario": time(14, 30, 0),
             "Atualizado": datetime(2026, 8, 10, 14, 30),
             "Duracao": timedelta(hours=2),
             "Taxa": float("nan"),
             "Limite": float("inf"),
+            "Piso": float("-inf"),
             "Obs": None,
+        }
+        segunda_amostra: dict[str, object] = {
+            "Total": Decimal("50.00"),
+            "Ativo": False,
+            "Inativo": True,
+            "Quantidade": 10,
+            "Media": 8.0,
         }
         copia_original = dict(amostra_original)
         dados = DadosPlanilha(
@@ -328,13 +341,17 @@ class TestMontagemDePrompts:
                 "Atualizado",
                 "Duracao",
                 "Total",
+                "Quantidade",
+                "Media",
                 "Ativo",
+                "Inativo",
                 "Taxa",
                 "Limite",
+                "Piso",
                 "Obs",
                 "Faltante",
             ),
-            amostras=(amostra_original,),
+            amostras=(amostra_original, segunda_amostra),
         )
 
         prompt = montar_user_prompt("Registro de atendimento.", dados)
@@ -347,27 +364,39 @@ class TestMontagemDePrompts:
         assert "2026-08-10T14:30:00" in prompt
         assert "1234.50" in prompt
         assert "true" in prompt
+        assert "false" in prompt
         assert "null" in prompt
 
         bloco_amostras = prompt.split("<amostras_planilha>\n", 1)[1].split(
             "\n</amostras_planilha>", 1
         )[0]
         amostras_parseadas = json.loads(bloco_amostras)
-        assert len(amostras_parseadas) == 1
+        assert len(amostras_parseadas) == 2
         assert list(amostras_parseadas[0].keys()) == list(dados.colunas)
+        assert amostras_parseadas[0]["Quantidade"] == 42
+        assert amostras_parseadas[0]["Media"] == 3.5
+        assert amostras_parseadas[0]["Ativo"] is True
+        assert amostras_parseadas[0]["Inativo"] is False
+        assert amostras_parseadas[0]["Taxa"] == "nan"
+        assert amostras_parseadas[0]["Limite"] == "inf"
+        assert amostras_parseadas[0]["Piso"] == "-inf"
         assert amostras_parseadas[0]["Faltante"] is None
+        assert amostras_parseadas[1]["Total"] == "50.00"
+        assert amostras_parseadas[1]["Obs"] is None
 
     def test_inclui_erro_anterior_normalizado_apenas_quando_informado(self) -> None:
+        erro_com_espacos = "  Coluna 'Cliente' inexistente na planilha.  "
         prompt_sem_erro = montar_user_prompt(_TEXTO_PADRAO, _DADOS_PADRAO)
         prompt_com_erro = montar_user_prompt(
             _TEXTO_PADRAO,
             _DADOS_PADRAO,
-            erro_anterior="  Coluna 'Cliente' inexistente na planilha.  ",
+            erro_anterior=erro_com_espacos,
         )
 
         assert "<erro_anterior>" not in prompt_sem_erro
         assert "<erro_anterior>" in prompt_com_erro
         assert "Coluna 'Cliente' inexistente na planilha." in prompt_com_erro
+        assert erro_com_espacos not in prompt_com_erro
 
 
 class TestDelegacaoLLM:

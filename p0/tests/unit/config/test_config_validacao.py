@@ -341,23 +341,30 @@ class TestConversaoEValidacaoModeloTimeoutEVerifySSL:
                 }
             )
 
-    def test_usa_none_quando_reasoning_effort_nao_informado_ou_vazio(self) -> None:
-        config_padrao = carregar_configuracao_llm(
+    def test_usa_none_quando_reasoning_effort_nao_informado(self) -> None:
+        config = carregar_configuracao_llm(
             environ={
                 "LLM_BASE_URL": "http://localhost:11434/v1",
                 "LLM_API_KEY": "chave-teste",
-            }
-        )
-        config_vazia = carregar_configuracao_llm(
-            environ={
-                "LLM_BASE_URL": "http://localhost:11434/v1",
-                "LLM_API_KEY": "chave-teste",
-                "LLM_REASONING_EFFORT": "   ",
             }
         )
 
-        assert config_padrao.reasoning_effort is None
-        assert config_vazia.reasoning_effort is None
+        assert config.reasoning_effort is None
+
+    @pytest.mark.parametrize("valor_effort", ["", "   "])
+    def test_usa_none_quando_reasoning_effort_vazio_ou_em_branco(
+        self,
+        valor_effort: str,
+    ) -> None:
+        config = carregar_configuracao_llm(
+            environ={
+                "LLM_BASE_URL": "http://localhost:11434/v1",
+                "LLM_API_KEY": "chave-teste",
+                "LLM_REASONING_EFFORT": valor_effort,
+            }
+        )
+
+        assert config.reasoning_effort is None
 
     @pytest.mark.parametrize(
         ("valor_bruto", "esperado"),

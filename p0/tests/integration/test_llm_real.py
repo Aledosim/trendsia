@@ -46,6 +46,7 @@ def test_openai_llm_client_responde_na_llm_real() -> None:
         model=config.model,
         timeout=config.timeout,
         verify_ssl=config.verify_ssl,
+        reasoning_effort=config.reasoning_effort,
     ) as client:
         resposta = client.completar(
             system_prompt="Responda de forma extremamente breve.",
