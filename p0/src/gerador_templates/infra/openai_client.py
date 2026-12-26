@@ -7,7 +7,6 @@ import time
 from collections.abc import Callable
 from types import TracebackType
 from typing import Self
-from urllib.parse import urlparse
 
 from openai import (
     APIConnectionError,
@@ -19,6 +18,11 @@ from openai import (
     OpenAI,
 )
 
+from gerador_templates.infra._validacao_llm import (
+    validar_api_key,
+    validar_base_url,
+    validar_reasoning_effort,
+)
 from gerador_templates.nucleo.erros import LLMError
 
 CallbackRetentativa = Callable[[int, int, str], None]
@@ -74,37 +78,13 @@ def _validar_numero(
 def _validar_base_url(valor: object) -> str:
     if not isinstance(valor, str):
         raise TypeError("base_url deve ser uma string.")
-    url = valor.strip()
-    if not url:
-        raise ValueError("base_url não pode ser vazia.")
-    try:
-        partes_url = urlparse(url)
-        porta = partes_url.port
-    except ValueError as exc:
-        raise ValueError(f"base_url inválida ({url}): {exc}") from exc
-    if (
-        partes_url.scheme not in {"http", "https"}
-        or not partes_url.hostname
-        or partes_url.query
-        or partes_url.fragment
-        or "?" in url
-        or "#" in url
-        or any(caractere.isspace() or ord(caractere) < 32 or ord(caractere) == 127 for caractere in url)
-        or (porta is not None and not (1 <= porta <= 65535))
-    ):
-        raise ValueError(f"base_url inválida: {url}")
-    return url
+    return validar_base_url(valor.strip(), campo="base_url")
 
 
 def _validar_api_key(valor: object) -> str:
     if not isinstance(valor, str):
         raise TypeError("api_key deve ser uma string.")
-    chave = valor.strip()
-    if not chave:
-        raise ValueError("api_key não pode ser vazia.")
-    if not chave.isascii() or "\n" in chave or "\r" in chave:
-        raise ValueError("api_key deve conter apenas caracteres ASCII sem quebras de linha.")
-    return chave
+    return validar_api_key(valor.strip(), campo="api_key")
 
 
 def _validar_model(valor: object) -> str:
@@ -121,15 +101,7 @@ def _validar_reasoning_effort(valor: object) -> str | None:
         return None
     if not isinstance(valor, str):
         raise TypeError("reasoning_effort deve ser uma string ou None.")
-    esforco = valor.strip()
-    if not esforco:
-        raise ValueError("reasoning_effort não pode ser vazio.")
-    if not esforco.isascii() or any(
-        caractere.isspace() or ord(caractere) < 32 or ord(caractere) == 127
-        for caractere in esforco
-    ):
-        raise ValueError(f"reasoning_effort inválido: '{valor}'.")
-    return esforco.lower()
+    return validar_reasoning_effort(valor.strip(), campo="reasoning_effort")
 
 
 class OpenAILLMClient:

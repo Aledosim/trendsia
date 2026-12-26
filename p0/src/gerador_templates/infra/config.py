@@ -5,11 +5,15 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urlparse
 
 from dotenv import dotenv_values
 from dotenv.variables import parse_variables
 
+from gerador_templates.infra._validacao_llm import (
+    validar_api_key,
+    validar_base_url,
+    validar_reasoning_effort,
+)
 from gerador_templates.nucleo.erros import ConfiguracaoError
 
 _HOST_PROXY_INSTITUCIONAL = "http://devel-llm.eastus.cloudapp.azure.com"
@@ -92,26 +96,10 @@ def _obter_valor(
 
 
 def _validar_base_url(url: str) -> str:
-    if not url:
-        raise ConfiguracaoError("LLM_BASE_URL não pode ser vazia.")
     try:
-        partes_url = urlparse(url)
-        porta = partes_url.port
+        return validar_base_url(url, campo="LLM_BASE_URL")
     except ValueError as exc:
-        raise ConfiguracaoError(f"LLM_BASE_URL inválida ({url}): {exc}") from exc
-
-    if (
-        partes_url.scheme not in {"http", "https"}
-        or not partes_url.hostname
-        or partes_url.query
-        or partes_url.fragment
-        or "?" in url
-        or "#" in url
-        or any(caractere.isspace() or ord(caractere) < 32 or ord(caractere) == 127 for caractere in url)
-        or (porta is not None and not (1 <= porta <= 65535))
-    ):
-        raise ConfiguracaoError(f"LLM_BASE_URL inválida: {url}")
-    return url
+        raise ConfiguracaoError(str(exc)) from exc
 
 
 def _compor_url_proxy(porta_bruta: str) -> str:
@@ -161,12 +149,10 @@ def _resolver_verify_ssl(valor: str | None) -> bool:
 def _resolver_reasoning_effort(valor: str | None) -> str | None:
     if not valor:
         return None
-    if not valor.isascii() or any(
-        caractere.isspace() or ord(caractere) < 32 or ord(caractere) == 127
-        for caractere in valor
-    ):
-        raise ConfiguracaoError(f"LLM_REASONING_EFFORT inválido: '{valor}'")
-    return valor.lower()
+    try:
+        return validar_reasoning_effort(valor, campo="LLM_REASONING_EFFORT")
+    except ValueError as exc:
+        raise ConfiguracaoError(str(exc)) from exc
 
 
 def carregar_configuracao_llm(
@@ -192,10 +178,10 @@ def carregar_configuracao_llm(
         erros.append(str(exc))
 
     api_key = _obter_valor("LLM_API_KEY", ambiente, valores_env) or ""
-    if not api_key:
-        erros.append("LLM_API_KEY é obrigatória e não pode ser vazia.")
-    elif not api_key.isascii() or "\n" in api_key or "\r" in api_key:
-        erros.append("LLM_API_KEY deve conter apenas caracteres ASCII sem quebras de linha.")
+    try:
+        api_key = validar_api_key(api_key, campo="LLM_API_KEY")
+    except ValueError as exc:
+        erros.append(str(exc))
 
     if erros:
         raise ConfiguracaoError(" ".join(erros))
