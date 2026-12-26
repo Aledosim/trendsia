@@ -72,6 +72,13 @@ class _SegmentoTextoRun:
     elemento: object
     eh_texto_w_t: bool
 
+    @property
+    def texto(self) -> str:
+        """Retorna o conteúdo textual atual do nó XML (`<w:t>` ou elemento especial)."""
+        if self.eh_texto_w_t:
+            return self.elemento.text or ""  # type: ignore[attr-defined]
+        return str(self.elemento)
+
 
 def _validar_max_amostras(valor: object) -> int:
     """Valida que `max_amostras` é um inteiro estritamente positivo.
@@ -263,11 +270,7 @@ def _substituir_em_paragrafo(
         # Quando o match está em um único segmento, preserva todos os elementos irmãos no XML
         # (ex.: <w:drawing>, <w:br w:type="page"/>, <w:tab/>).
         if seg_inicio.indice == seg_fim.indice:
-            texto_atual = (
-                (seg_inicio.elemento.text or "")
-                if seg_inicio.eh_texto_w_t
-                else str(seg_inicio.elemento)
-            )
+            texto_atual = seg_inicio.texto
             _atualizar_segmento(
                 seg_inicio,
                 texto_atual[:corte_inicio] + placeholder + texto_atual[corte_fim:],
@@ -278,22 +281,12 @@ def _substituir_em_paragrafo(
             # Esvazia os segmentos intermediários (removendo eventuais nós especiais
             # consumidos pelo match, como `<w:tab>`/`<w:br>`, enquanto preserva irmãos
             # não textuais do run como `<w:drawing>`) e mantém [corte_fim:] no final.
-            texto_inicio = (
-                (seg_inicio.elemento.text or "")
-                if seg_inicio.eh_texto_w_t
-                else str(seg_inicio.elemento)
-            )
-            _atualizar_segmento(seg_inicio, texto_inicio[:corte_inicio] + placeholder)
+            _atualizar_segmento(seg_inicio, seg_inicio.texto[:corte_inicio] + placeholder)
 
             for idx_meio in range(seg_inicio.indice + 1, seg_fim.indice):
                 _atualizar_segmento(segmentos[idx_meio], "")
 
-            texto_fim = (
-                (seg_fim.elemento.text or "")
-                if seg_fim.eh_texto_w_t
-                else str(seg_fim.elemento)
-            )
-            _atualizar_segmento(seg_fim, texto_fim[corte_fim:])
+            _atualizar_segmento(seg_fim, seg_fim.texto[corte_fim:])
 
 
 def _validar_arquivo_legivel(caminho: Path, descricao: str) -> None:
