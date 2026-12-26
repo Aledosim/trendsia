@@ -172,7 +172,10 @@ class TestValidacaoParametros:
         with pytest.raises(TypeError, match="reasoning_effort"):
             OpenAILLMClient(**_PARAMETROS_PADRAO, reasoning_effort=reasoning_effort)
 
-    @pytest.mark.parametrize("reasoning_effort", ["", "   ", "low medium", "médio"])
+    @pytest.mark.parametrize(
+        "reasoning_effort",
+        ["", "   ", "low medium", "médio", "\x00", "low\x1bhigh", "none\x7f"],
+    )
     def test_rejeita_reasoning_effort_valor_invalido(self, reasoning_effort: str) -> None:
         with pytest.raises(ValueError, match="reasoning_effort"):
             OpenAILLMClient(**_PARAMETROS_PADRAO, reasoning_effort=reasoning_effort)

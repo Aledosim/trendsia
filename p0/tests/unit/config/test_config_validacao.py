@@ -385,7 +385,10 @@ class TestConversaoEValidacaoModeloTimeoutEVerifySSL:
 
         assert config.reasoning_effort == esperado
 
-    @pytest.mark.parametrize("valor_invalido", ["low medium", "médio", "high\nnone"])
+    @pytest.mark.parametrize(
+        "valor_invalido",
+        ["low medium", "médio", "high\nnone", "\x00", "low\x1bhigh", "none\x7f"],
+    )
     def test_rejeita_reasoning_effort_invalido(self, valor_invalido: str) -> None:
         with pytest.raises(ConfiguracaoError, match="LLM_REASONING_EFFORT"):
             carregar_configuracao_llm(

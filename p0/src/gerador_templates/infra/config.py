@@ -161,7 +161,10 @@ def _resolver_verify_ssl(valor: str | None) -> bool:
 def _resolver_reasoning_effort(valor: str | None) -> str | None:
     if not valor:
         return None
-    if not valor.isascii() or any(caractere.isspace() for caractere in valor):
+    if not valor.isascii() or any(
+        caractere.isspace() or ord(caractere) < 32 or ord(caractere) == 127
+        for caractere in valor
+    ):
         raise ConfiguracaoError(f"LLM_REASONING_EFFORT inválido: '{valor}'")
     return valor.lower()
 

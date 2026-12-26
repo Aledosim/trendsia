@@ -124,7 +124,10 @@ def _validar_reasoning_effort(valor: object) -> str | None:
     esforco = valor.strip()
     if not esforco:
         raise ValueError("reasoning_effort não pode ser vazio.")
-    if not esforco.isascii() or any(caractere.isspace() for caractere in esforco):
+    if not esforco.isascii() or any(
+        caractere.isspace() or ord(caractere) < 32 or ord(caractere) == 127
+        for caractere in esforco
+    ):
         raise ValueError(f"reasoning_effort inválido: '{valor}'.")
     return esforco.lower()
 
