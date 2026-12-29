@@ -180,8 +180,11 @@ class TestCLISubprocesso:
         )
 
         assert resultado.returncode == 0, resultado.stderr
+        assert "[Aviso]" in resultado.stderr
         assert "1/3" in resultado.stderr
-        assert "tentativa 1/3" in resultado.stdout.lower()
+        assert "[...] Analisando" in resultado.stdout
+        assert "[Aviso] Tentativa 1/3" in resultado.stdout
+        assert len(servidor_http.requisicoes) == 3
         assert ler_paragrafos_docx(docx_saida) == ["Aluno: {{ Nome_Aluno }}."]
 
     def test_retorna_erro_amigavel_sem_configuracao_llm(self, tmp_path: Path) -> None:
@@ -202,6 +205,8 @@ class TestCLISubprocesso:
         )
 
         assert resultado.returncode == 1
+        assert resultado.stdout == ""
+        assert "Erro:" in resultado.stderr
         assert "LLM_API_KEY" in resultado.stderr
         assert "Traceback" not in resultado.stderr
         assert not docx_saida.exists()
@@ -230,8 +235,11 @@ class TestCLISubprocesso:
         )
 
         assert resultado.returncode == 1
-        assert resultado.stderr.strip() != ""
+        assert resultado.stdout == ""
+        assert "Erro:" in resultado.stderr
+        assert "inexistente.docx" in resultado.stderr
         assert "Traceback" not in resultado.stderr
+        assert not docx_saida.exists()
         assert servidor_http.requisicoes == []
 
     def test_retorna_erro_amigavel_quando_llm_rejeita_autenticacao(
@@ -261,7 +269,9 @@ class TestCLISubprocesso:
         )
 
         assert resultado.returncode == 1
-        assert resultado.stderr.strip() != ""
+        assert "Erro:" in resultado.stderr
+        assert "autentica" in resultado.stderr.lower() or "401" in resultado.stderr
+        assert "sk-segredo-invalido" not in resultado.stdout
         assert "sk-segredo-invalido" not in resultado.stderr
         assert "Traceback" not in resultado.stderr
         assert not docx_saida.exists()
@@ -331,7 +341,13 @@ class TestCLISubprocesso:
         )
 
         assert resultado.returncode == 1
-        assert resultado.stderr.strip() != ""
+        assert resultado.stdout == ""
+        assert "Erro:" in resultado.stderr
+        assert (
+            "mesmo arquivo" in resultado.stderr.lower()
+            or "sobrescrever" in resultado.stderr.lower()
+            or "base.docx" in resultado.stderr.lower()
+        )
         assert "Traceback" not in resultado.stderr
         assert servidor_http.requisicoes == []
 

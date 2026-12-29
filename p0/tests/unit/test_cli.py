@@ -377,6 +377,8 @@ class TestExecucaoMain:
 
         assert codigo == 0
         captura = capsys.readouterr()
+        assert captura.out == ""
+        assert "[Aviso]" in captura.err
         assert "1/3" in captura.err
         assert "timeout na requisição" in captura.err.lower()
 
@@ -400,7 +402,7 @@ class TestTratamentoErrosCLI:
         assert codigo == 1
         captura = capsys.readouterr()
         assert captura.out == ""
-        assert mensagem in captura.err
+        assert f"Erro: {mensagem}" in captura.err
         assert "Traceback" not in captura.err
 
     @pytest.mark.parametrize(
@@ -436,7 +438,7 @@ class TestTratamentoErrosCLI:
         assert instancias[0].saiu is True
         captura = capsys.readouterr()
         assert captura.out == ""
-        assert mensagem in captura.err
+        assert f"Erro: {mensagem}" in captura.err
         assert "Traceback" not in captura.err
 
     @pytest.mark.parametrize("excecao", [RuntimeError("falha inesperada"), ValueError("dado inválido")])
@@ -482,5 +484,6 @@ class TestTratamentoErrosCLI:
         assert instancias[0].entrou is True
         assert instancias[0].saiu is True
         captura = capsys.readouterr()
+        assert captura.out == ""
         assert "cancelad" in captura.err.lower() or "interrompid" in captura.err.lower()
         assert "Traceback" not in captura.err
