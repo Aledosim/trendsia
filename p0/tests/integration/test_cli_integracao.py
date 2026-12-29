@@ -342,3 +342,79 @@ class TestCLISubprocesso:
 
         incompleto = _executar_cli([], cwd=tmp_path, env=_ambiente_limpo())
         assert incompleto.returncode == 2
+
+    def test_carrega_configuracao_do_arquivo_env_no_diretorio_de_trabalho(
+        self,
+        tmp_path: Path,
+        servidor_http: ServidorMockLLM,
+    ) -> None:
+        (tmp_path / ".env").write_text(
+            f"LLM_API_KEY=sk-via-dotenv\nLLM_BASE_URL={servidor_http.base_url}\nLLM_TIMEOUT=5\n",
+            encoding="utf-8",
+        )
+        docx_entrada = criar_docx(tmp_path / "base.docx", ["Aluno: Lucas."])
+        xlsx_entrada = criar_xlsx(tmp_path / "dados.xlsx", [["Nome_Aluno"], ["Ana"]])
+        docx_saida = tmp_path / "saida.docx"
+        servidor_http.enfileirar_sucesso(json.dumps({"Lucas": "Nome_Aluno"}))
+
+        resultado = _executar_cli(
+            [
+                "gerar-template",
+                str(docx_entrada),
+                str(xlsx_entrada),
+                "--saida",
+                str(docx_saida),
+            ],
+            cwd=tmp_path,
+            env=_ambiente_limpo(),
+        )
+
+        assert resultado.returncode == 0, resultado.stderr
+        assert ler_paragrafos_docx(docx_saida) == ["Aluno: {{ Nome_Aluno }}."]
+
+    def test_nao_sofre_sombreamento_com_cwd_e_pythonpath_na_raiz_do_projeto(self) -> None:
+        resultado = _executar_cli(
+            ["--help"],
+            cwd=PROJECT_DIR,
+            env=_ambiente_limpo(PYTHONPATH=str(PROJECT_DIR)),
+        )
+
+        assert resultado.returncode == 0, resultado.stderr
+        assert "gerar-template" in resultado.stdout
+
+    def test_retorna_codigo_1_ao_esgotar_retentativas_de_validacao(
+        self,
+        tmp_path: Path,
+        servidor_http: ServidorMockLLM,
+    ) -> None:
+        docx_entrada = criar_docx(tmp_path / "base.docx", ["Aluna: Beatriz."])
+        xlsx_entrada = criar_xlsx(tmp_path / "dados.xlsx", [["Nome_Aluno"], ["Carlos"]])
+        docx_saida = tmp_path / "saida.docx"
+
+        for _ in range(3):
+            servidor_http.enfileirar_sucesso(json.dumps({"Beatriz": "Coluna_Inexistente"}))
+
+        resultado = _executar_cli(
+            [
+                "gerar-template",
+                str(docx_entrada),
+                str(xlsx_entrada),
+                "--saida",
+                str(docx_saida),
+            ],
+            cwd=tmp_path,
+            env=_ambiente_limpo(
+                LLM_API_KEY="sk-teste-cli",
+                LLM_BASE_URL=servidor_http.base_url,
+                LLM_TIMEOUT="5",
+            ),
+        )
+
+        assert resultado.returncode == 1
+        assert "tentativa 1/3" in resultado.stdout.lower()
+        assert "tentativa 2/3" in resultado.stdout.lower()
+        assert "Erro:" in resultado.stderr
+        assert "Coluna_Inexistente" in resultado.stderr
+        assert "Traceback" not in resultado.stderr
+        assert not docx_saida.exists()
+        assert len(servidor_http.requisicoes) == 3
