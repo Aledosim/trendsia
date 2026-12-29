@@ -17,7 +17,7 @@ _PREFIXOS_ETAPA: dict[EtapaGeracao, str] = {
 
 
 def criar_parser() -> argparse.ArgumentParser:
-    """Constrói o parser de argumentos da CLI."""
+    """Constrói o parser de argumentos da CLI com o subcomando `gerar-template`."""
     parser = argparse.ArgumentParser(
         prog="cli.py",
         description=(
@@ -56,11 +56,13 @@ def criar_parser() -> argparse.ArgumentParser:
 
 
 def _exibir_progresso(etapa: EtapaGeracao, mensagem: str) -> None:
+    """Imprime o andamento de cada etapa do fluxo principal na saída padrão."""
     prefixo = _PREFIXOS_ETAPA.get(etapa, "[OK]")
     print(f"{prefixo} {mensagem}", flush=True)
 
 
 def _exibir_retentativa(tentativa_atual: int, max_tentativas: int, motivo: str) -> None:
+    """Imprime avisos de retentativa de rede/HTTP da LLM na saída de erro."""
     print(
         f"[Aviso] Falha temporária na comunicação com a LLM "
         f"(tentativa {tentativa_atual}/{max_tentativas}): {motivo}",
@@ -70,7 +72,7 @@ def _exibir_retentativa(tentativa_atual: int, max_tentativas: int, motivo: str) 
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Ponto de entrada principal da CLI."""
+    """Executa a CLI a partir de `argv` (ou `sys.argv`) e retorna o código de saída."""
     parser = criar_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
 

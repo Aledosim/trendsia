@@ -222,16 +222,17 @@ pytest
 
 # Testes de integração contra a LLM real configurada no .env
 pytest -m llm -v
+
+# Teste ponta a ponta (aceitação) executando a CLI contra a LLM real
+pytest -m e2e -v
 ```
 
 A execução padrão do `pytest` (configurada em `pytest.ini`) desabilita os marcadores `llm` e
 `e2e` e ativa `--random-order` para detectar dependências ocultas de ordem entre testes. A suíte
 offline cobre regras compartilhadas de template, montagem de prompts (`ExtratorMapeamentoLLM`),
 orquestração (`GeradorTemplates`), validador estrito de JSON (`ValidadorMapeamentoJSON`), leitura de
-`.env`, cliente HTTP mockado, manipulação de arquivos `.docx`/`.xlsx` com renderização via `docxtpl`
-e composição da aplicação (`criar_gerador`).
-
-*(O teste ponta a ponta `pytest -m e2e` da CLI será habilitado à medida que o módulo de CLI for concluído.)*
+`.env`, cliente HTTP mockado, manipulação de arquivos `.docx`/`.xlsx` com renderização via `docxtpl`,
+composição da aplicação (`criar_gerador`) e interface de terminal (`src/cli/app.py` e `cli.py`).
 
 ## Limitações Conhecidas (Técnicas)
 
@@ -263,11 +264,31 @@ desempenho nesta iteração; critérios de latência e performance serão tratad
 
 ---
 
-### *Seções a serem preenchidas nas próximas entregas:*
-
 ## Execução
 
-*(Em desenvolvimento)*
+Com o ambiente virtual ativado e o arquivo `.env` configurado (a partir do diretório `p0/`):
+
+```bash
+python3 cli.py gerar-template caminho/documento_base.docx caminho/planilha.xlsx --saida caminho/template_gerado.docx
+```
+
+Também é possível usar a opção curta `-o` no lugar de `--saida` e consultar a ajuda integrada:
+
+```bash
+python3 cli.py --help
+python3 cli.py gerar-template --help
+python3 cli.py gerar-template tests/fixtures/bilhete_base.docx tests/fixtures/dados_alunos.xlsx -o template.docx
+```
+
+Durante a execução, o terminal exibe o progresso de leitura, análise na LLM, resumo dos campos
+mapeados e caminho final salvo (`stdout`), além de eventuais avisos de retentativa ou mensagens de
+erro amigáveis (`stderr`).
+
+Códigos de saída:
+- `0`: template gerado com sucesso.
+- `1`: erro de configuração, arquivo de entrada/saída, comunicação com a LLM ou validação do mapeamento.
+- `2`: erro de sintaxe ou argumentos obrigatórios ausentes na linha de comando.
+- `130`: execução interrompida pelo usuário (`Ctrl+C`).
 
 ## Link para o Vídeo
 
