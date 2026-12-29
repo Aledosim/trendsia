@@ -306,10 +306,13 @@ def _abrir_docx(caminho: Path, descricao: str) -> DocxDocument:
         raise DocumentoError(f"Não foi possível ler o arquivo .docx '{caminho}': {exc}") from exc
 
 
+MAX_AMOSTRAS_PADRAO = 5
+
+
 class RepositorioDocumentosLocal:
     """Lê arquivos .docx e .xlsx do disco e grava o template .docx com placeholders Jinja."""
 
-    def __init__(self, *, max_amostras: int = 5) -> None:
+    def __init__(self, *, max_amostras: int = MAX_AMOSTRAS_PADRAO) -> None:
         self._max_amostras = _validar_max_amostras(max_amostras)
 
     @property

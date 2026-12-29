@@ -15,6 +15,7 @@ from gerador_templates.nucleo.contratos import (
 from gerador_templates.nucleo.erros import ValidacaoMapeamentoError
 from gerador_templates.nucleo.regras_template import validar_caminho_saida
 
+MAX_TENTATIVAS_PADRAO = 3
 _LIMITE_ERRO_RETENTATIVA = 400
 
 
@@ -51,7 +52,7 @@ class GeradorTemplates:
         extrator: ExtratorMapeamento,
         validador: ValidadorMapeamento,
         *,
-        max_tentativas: int = 3,
+        max_tentativas: int = MAX_TENTATIVAS_PADRAO,
         on_progresso: CallbackProgresso | None = None,
     ) -> None:
         self._documentos = documentos

@@ -4,10 +4,17 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 from gerador_templates.infra.config import ConfiguracaoLLM, carregar_configuracao_llm
-from gerador_templates.infra.documentos import RepositorioDocumentosLocal
-from gerador_templates.infra.openai_client import CallbackRetentativa, OpenAILLMClient
+from gerador_templates.infra.documentos import MAX_AMOSTRAS_PADRAO, RepositorioDocumentosLocal
+from gerador_templates.infra.openai_client import (
+    MAX_TENTATIVAS_PADRAO as MAX_TENTATIVAS_LLM_PADRAO,
+    CallbackRetentativa,
+    OpenAILLMClient,
+)
 from gerador_templates.nucleo.contratos import CallbackProgresso
-from gerador_templates.nucleo.gerador import GeradorTemplates
+from gerador_templates.nucleo.gerador import (
+    MAX_TENTATIVAS_PADRAO as MAX_TENTATIVAS_VALIDACAO_PADRAO,
+    GeradorTemplates,
+)
 from gerador_templates.nucleo.prompts import ExtratorMapeamentoLLM
 from gerador_templates.nucleo.validador import ValidadorMapeamentoJSON
 
@@ -26,9 +33,9 @@ def criar_gerador(
     *,
     on_progresso: CallbackProgresso | None = None,
     on_retentativa: CallbackRetentativa | None = None,
-    max_tentativas_validacao: int = 3,
-    max_tentativas_llm: int = 3,
-    max_amostras: int = 5,
+    max_tentativas_validacao: int = MAX_TENTATIVAS_VALIDACAO_PADRAO,
+    max_tentativas_llm: int = MAX_TENTATIVAS_LLM_PADRAO,
+    max_amostras: int = MAX_AMOSTRAS_PADRAO,
 ) -> Iterator[GeradorTemplates]:
     """Instancia e conecta os componentes da aplicação, garantindo fechamento do cliente HTTP."""
     config_resolvida = _resolver_configuracao(config)

@@ -26,6 +26,7 @@ from gerador_templates.infra._validacao_llm import (
 from gerador_templates.nucleo.erros import LLMError
 
 CallbackRetentativa = Callable[[int, int, str], None]
+MAX_TENTATIVAS_PADRAO = 3
 
 
 class _ErroTransitorioLLM(Exception):
@@ -121,7 +122,7 @@ class OpenAILLMClient:
         verify_ssl: bool = True,
         temperature: float = 0.0,
         reasoning_effort: str | None = None,
-        max_tentativas: int = 3,
+        max_tentativas: int = MAX_TENTATIVAS_PADRAO,
         espera_entre_tentativas: float = 1.0,
         on_retentativa: CallbackRetentativa | None = None,
     ) -> None:
