@@ -521,6 +521,54 @@ class TestSubstituicaoEstruturasDocx:
         assert len(quebras_restantes) == 1
         assert quebras_restantes[0].get(qn("w:type")) == "page"
 
+    def test_remove_tab_intermediario_quando_match_atravessa_no_especial(
+        self,
+        tmp_path: Path,
+        repo: RepositorioDocumentosLocal,
+    ) -> None:
+        entrada = tmp_path / "match_atravessa_tab.docx"
+        saida = tmp_path / "template_atravessa_tab.docx"
+
+        doc = Document()
+        paragrafo = doc.add_paragraph()
+        run = paragrafo.add_run("Maria")
+        run._r.append(OxmlElement("w:tab"))
+        t_final = OxmlElement("w:t")
+        t_final.text = "Silva"
+        run._r.append(t_final)
+        doc.save(str(entrada))
+
+        repo.salvar_template(entrada, {"Maria\tSilva": "Nome_Aluno"}, saida)
+
+        doc_saida = Document(str(saida))
+        run_saida = doc_saida.paragraphs[0].runs[0]
+        assert [p.text for p in doc_saida.paragraphs] == ["{{ Nome_Aluno }}"]
+        assert run_saida._r.findall(qn("w:tab")) == []
+
+    def test_converte_tab_inicial_em_w_t_quando_match_inicia_no_no_especial(
+        self,
+        tmp_path: Path,
+        repo: RepositorioDocumentosLocal,
+    ) -> None:
+        entrada = tmp_path / "match_inicia_tab.docx"
+        saida = tmp_path / "template_inicia_tab.docx"
+
+        doc = Document()
+        paragrafo = doc.add_paragraph()
+        run = paragrafo.add_run("Aluna:")
+        run._r.append(OxmlElement("w:tab"))
+        t_final = OxmlElement("w:t")
+        t_final.text = "Maria"
+        run._r.append(t_final)
+        doc.save(str(entrada))
+
+        repo.salvar_template(entrada, {"\tMaria": "Nome_Aluno"}, saida)
+
+        doc_saida = Document(str(saida))
+        run_saida = doc_saida.paragraphs[0].runs[0]
+        assert [p.text for p in doc_saida.paragraphs] == ["Aluna:{{ Nome_Aluno }}"]
+        assert run_saida._r.findall(qn("w:tab")) == []
+
 
 class TestGravacaoEErrosSaida:
     def test_cria_diretorios_pai_inexistentes_ao_salvar(
