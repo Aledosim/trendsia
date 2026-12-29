@@ -25,11 +25,11 @@ Este documento descreve a arquitetura da aplicação CLI responsável por transf
 O sistema é dividido em duas partes independentes:
 
 1. **Gateway (`llm-proxy/`) — infraestrutura isolada:** container Nginx hospedado no Azure que expõe a LLM institucional (`qwen3.5:9b-q4_K_M`) como uma API compatível com o padrão OpenAI (`/v1/*`).
-2. **Aplicação CLI (`cli.py` + `src/gerador_templates/`) — núcleo do projeto:** executa localmente e se comunica com qualquer provedor OpenAI-compatível (LLM local como Ollama, API gratuita em nuvem ou o `llm-proxy` institucional) apenas alterando variáveis de ambiente (`.env`).
+2. **Aplicação CLI (`cli.py` + `src/cli/` + `src/gerador_templates/`) — núcleo e interface do projeto:** executa localmente e se comunica com qualquer provedor OpenAI-compatível (LLM local como Ollama, API gratuita em nuvem ou o `llm-proxy` institucional) apenas alterando variáveis de ambiente (`.env`).
 
 ```mermaid
 flowchart LR
-    User["Usuária (CLI)"] --> CLI["cli.py / cli/app.py (planejado)\nUI de terminal: argparse,\ncallbacks de print e exit code"]
+    User["Usuária (CLI)"] --> CLI["cli.py / src/cli/app.py (planejado)\nUI de terminal: argparse,\ncallbacks de print e exit code"]
     CLI --> Comp["composicao.py\nComposition Root:\nlê config e conecta objetos"]
     Comp --> Config["infra/config.py\nLê .env / env vars e\nretorna ConfiguracaoLLM"]
     Comp --> Gerador["nucleo/gerador.py\nGeradorTemplates\n(orquestrador fino)"]
@@ -56,34 +56,34 @@ flowchart LR
 
 ## 2. Estrutura de Diretórios
 
-A aplicação é organizada em **3 pacotes por responsabilidade** (arquitetura hexagonal leve): `nucleo/` (domínio puro e orquestração, sem dependência de SDKs ou parsers de `.docx`/`.xlsx`), `infra/` (adaptadores de rede, `.env` e arquivos) e `cli/` (camada de entrega no terminal, permitindo adicionar `web/` ao lado no futuro).
+A aplicação separa explicitamente a **biblioteca reutilizável** (`src/gerador_templates/`, organizada em arquitetura hexagonal leve com `nucleo/`, `infra/` e `composicao.py`, sem dependência de UI) da **camada de entrega** (`src/cli/`, pacote irmão em `src/`). Assim, na integração futura com o renderizador de documentos em massa, uma interface unificada (CLI ou Web) poderá importar `gerador_templates` diretamente como biblioteca e substituir apenas `src/cli/` + `cli.py`.
 
 ```text
 p0/
-├── cli.py                                  # Entrypoint fino chamando gerador_templates.cli.app:main (pendente)
+├── cli.py                                  # Entrypoint fino na raiz chamando cli.app:main (pendente)
 ├── .env.example                            # Exemplo de configuração de acesso à LLM
 ├── pytest.ini                              # Configuração do pytest, pythonpath e marcadores (llm, e2e)
 ├── requirements.txt                        # Dependências de produção
 ├── requirements-dev.txt                    # Dependências de desenvolvimento e testes
 ├── llm-proxy/                              # Container proxy reverso para a LLM institucional
 ├── src/
-│   └── gerador_templates/
-│       ├── composicao.py                   # Composition Root: instancia infra + nucleo e conecta callbacks da UI
-│       ├── nucleo/                         # Domínio e orquestração (zero SDK externo; único acesso ao FS é checagem de caminho de saída)
-│       │   ├── _validacao_entrada.py       # Validações compartilhadas entre prompts.py e validador.py (texto_base e colunas)
-│       │   ├── erros.py                    # Exceções de domínio (GeradorTemplatesError, ConfiguracaoError, LLMError, DocumentoError, ValidacaoMapeamentoError)
-│       │   ├── contratos.py                # Protocols (LLMClient, RepositorioDocumentos, ExtratorMapeamento, ValidadorMapeamento) e dataclasses
-│       │   ├── regras_template.py          # Regras compartilhadas: validação de colunas Jinja, regex/busca de trechos e caminho de saída
-│       │   ├── prompts.py                  # Implementa ExtratorMapeamento: monta SYSTEM_PROMPT/user_prompt e chama Protocol LLMClient
-│       │   ├── validador.py                # Implementa ValidadorMapeamento: limpeza (<think>/markdown), parse estrito e validação do JSON
-│       │   └── gerador.py                  # Classe GeradorTemplates: orquestração, retentativa de validação e callback de progresso
-│       ├── infra/                          # Adaptadores de mundo externo (rede, .env, arquivos)
-│       │   ├── _validacao_llm.py           # Validações compartilhadas entre config.py e openai_client.py (base_url, api_key, reasoning_effort)
-│       │   ├── config.py                   # Lê .env (no CWD) / variáveis de ambiente e produz ConfiguracaoLLM
-│       │   ├── openai_client.py            # OpenAILLMClient (SDK openai + retentativas HTTP explícitas e ciclo de vida close/with)
-│       │   └── documentos.py               # Implementa RepositorioDocumentos: leitura .docx/.xlsx e substituição cirúrgica por {{ Coluna }}
-│       └── cli/                            # Camada de entrega / UI de terminal (no futuro, web/ entra ao lado) (planejado)
-│           └── app.py                      # argparse, callbacks de feedback no terminal e tradução de erros para exit code (planejado)
+│   ├── gerador_templates/                  # Biblioteca pura (agnóstica de UI)
+│   │   ├── composicao.py                   # Composition Root: instancia infra + nucleo e conecta callbacks da UI
+│   │   ├── nucleo/                         # Domínio e orquestração (zero SDK externo; único acesso ao FS é checagem de caminho de saída)
+│   │   │   ├── _validacao_entrada.py       # Validações compartilhadas entre prompts.py e validador.py (texto_base e colunas)
+│   │   │   ├── erros.py                    # Exceções de domínio (GeradorTemplatesError, ConfiguracaoError, LLMError, DocumentoError, ValidacaoMapeamentoError)
+│   │   │   ├── contratos.py                # Protocols (LLMClient, RepositorioDocumentos, ExtratorMapeamento, ValidadorMapeamento) e dataclasses
+│   │   │   ├── regras_template.py          # Regras compartilhadas: validação de colunas Jinja, regex/busca de trechos e caminho de saída
+│   │   │   ├── prompts.py                  # Implementa ExtratorMapeamento: monta SYSTEM_PROMPT/user_prompt e chama Protocol LLMClient
+│   │   │   ├── validador.py                # Implementa ValidadorMapeamento: limpeza (<think>/markdown), parse estrito e validação do JSON
+│   │   │   └── gerador.py                  # Classe GeradorTemplates: orquestração, retentativa de validação e callback de progresso
+│   │   └── infra/                          # Adaptadores de mundo externo (rede, .env, arquivos)
+│   │       ├── _validacao_llm.py           # Validações compartilhadas entre config.py e openai_client.py (base_url, api_key, reasoning_effort)
+│   │       ├── config.py                   # Lê .env (no CWD) / variáveis de ambiente e produz ConfiguracaoLLM
+│   │       ├── openai_client.py            # OpenAILLMClient (SDK openai + retentativas HTTP explícitas e ciclo de vida close/with)
+│   │       └── documentos.py               # Implementa RepositorioDocumentos: leitura .docx/.xlsx e substituição cirúrgica por {{ Coluna }}
+│   └── cli/                                # Camada de entrega / UI de terminal, irmã de gerador_templates (planejado)
+│       └── app.py                          # argparse, callbacks de feedback no terminal e tradução de erros para exit code (planejado)
 └── tests/
     ├── conftest.py                         # Fixtures compartilhadas (caminhos de fixtures reais)
     ├── helpers.py                          # Utilitários de teste para .docx/.xlsx, Protocol e renderização docxtpl
@@ -128,8 +128,8 @@ Cada módulo possui uma única responsabilidade bem delimitada, com regra de dep
 | `infra/config.py` | Carrega `.env` no diretório de trabalho atual (`Path(".env")`, UTF-8 via `dotenv_values(..., interpolate=False)` com resolução isolada de `${VAR}` via `parse_variables` sem mutar nem vazar `os.environ` quando `environ` é injetado) e variáveis de ambiente (`LLM_API_KEY`, `LLM_BASE_URL` ou `LLM_PROXY_PORT`, `LLM_MODEL`, `LLM_TIMEOUT`, `LLM_VERIFY_SSL`, `LLM_REASONING_EFFORT`), valida entradas em modo *fail-fast* (`ConfiguracaoError`, apoiado em `infra/_validacao_llm.py`) e devolve `ConfiguracaoLLM` imutável (com `api_key` oculto no `repr`). | Não | Não |
 | `infra/openai_client.py` | Implementa `OpenAILLMClient` (SDK `openai` com `temperature=0.0` padrão até `2.0`, `reasoning_effort=None` opcional enviado no payload apenas quando configurado, `max_retries=0`, `close()` e *context manager* `__enter__`/`__exit__`), validando tipos/valores de todos os parâmetros em runtime (`base_url`, `api_key`, `model`, `timeout`, `temperature`, `reasoning_effort`, `max_tentativas`, `espera_entre_tentativas`, `verify_ssl`, `on_retentativa`, apoiado em `infra/_validacao_llm.py`), aplicando retentativas explícitas via `on_retentativa` para erros transitórios (HTTP 5xx, 408, 429, timeout e erro de conexão sem causa SSL), rejeitando truncamento (`finish_reason == "length"`) e traduzindo falhas para `LLMError`. | **Sim** | Não |
 | `infra/documentos.py` | Classe `RepositorioDocumentosLocal` (implementa `RepositorioDocumentos`, com `max_amostras=5` validado) apoiada nas regras de `nucleo/regras_template.py`: lê `.docx` na ordem natural (`iter_inner_content()` sobre parágrafos do corpo e tabelas, deduplicando células mescladas via `_tc` e descendo em subtabelas aninhadas) e `.xlsx` (`openpyxl` em `data_only=True, read_only=True`, removendo `None` à direita no cabeçalho, ignorando linhas vazias ou só com espaços e normalizando linhas curtas/colunas extras), valida entradas (`DocumentoError` para arquivos ausentes/corrompidos, `.docx` vazio, `Chartsheet` ou planilha sem cabeçalho/dados), aplica substituições cirúrgicas em nós textuais (inclusive `<w:hyperlink>`) preservando formatação, `<w:drawing>`, `<w:br>` e `<w:tab>`, e grava o `.docx` de forma atômica (`NamedTemporaryFile` + `os.replace`) evitando sobrescrever a entrada. | Não | **Sim** |
-| `composicao.py` | *Composition Root* compartilhado por qualquer UI (`cli/` ou futuro `web/`): expõe o *context manager* `criar_gerador(...)`, recebe a `ConfiguracaoLLM` (ou carrega via `infra/config.py`) e os callbacks fornecidos pela UI (`on_progresso`, `on_retentativa`), instancia `OpenAILLMClient`, `ExtratorMapeamento`, `ValidadorMapeamento` e `RepositorioDocumentos`, garante o fechamento do cliente HTTP e devolve `GeradorTemplates` pronto para uso. | Instancia | Instancia |
-| `cli.py` / `cli/app.py` | *(planejado)* Camada de UI de terminal: interpreta argumentos com `argparse` (stdlib, subcomando `gerar-template <docx> <xlsx> --saida <out>`), cria os callbacks de impressão no terminal (`on_progresso` e `on_retentativa`), aciona `composicao.py` → `GeradorTemplates.gerar(...)` passando os caminhos de arquivo e traduz `GeradorTemplatesError` em mensagem amigável + código de saída. | Não | Passa caminhos |
+| `composicao.py` | *Composition Root* compartilhado por qualquer UI externa (`src/cli/`, futura `web/` ou interface unificada com o renderizador em lote): expõe o *context manager* `criar_gerador(...)`, recebe a `ConfiguracaoLLM` (ou carrega via `infra/config.py`) e os callbacks fornecidos pela UI (`on_progresso`, `on_retentativa`), instancia `OpenAILLMClient`, `ExtratorMapeamento`, `ValidadorMapeamento` e `RepositorioDocumentos`, garante o fechamento do cliente HTTP e devolve `GeradorTemplates` pronto para uso. | Instancia | Instancia |
+| `cli.py` / `src/cli/app.py` | *(planejado)* Camada de UI de terminal, isolada em pacote irmão de `gerador_templates/`: interpreta argumentos com `argparse` (stdlib, subcomando `gerar-template <docx> <xlsx> --saida <out>`), cria os callbacks de impressão no terminal (`on_progresso` e `on_retentativa`), aciona `gerador_templates.composicao` → `GeradorTemplates.gerar(...)` passando os caminhos de arquivo e traduz `GeradorTemplatesError` em mensagem amigável + código de saída. | Não | Passa caminhos |
 
 ---
 
@@ -163,7 +163,7 @@ O `GeradorTemplates` **não recebe textos prontos da CLI** — ele recebe os cam
 
 ```mermaid
 sequenceDiagram
-    participant CLI as cli/app.py (UI)
+    participant CLI as src/cli/app.py (UI)
     participant Comp as composicao.py
     participant Ger as GeradorTemplates (gerador.py)
     participant Regras as regras_template.py
@@ -279,12 +279,12 @@ class ValidadorMapeamento(Protocol):
     ) -> dict[str, str]: ...
 ```
 
-- **Em produção (`composicao.py` — *composition root*):** lê `ConfiguracaoLLM` (carregada de `.env` / variáveis de ambiente por `infra/config.py`), instancia `OpenAILLMClient` (usando `with` / `close()` ao final do ciclo de vida) conectando o callback `on_retentativa` da UI, injeta-o no extrator de `nucleo/prompts.py`, instancia `ValidadorMapeamento` (`nucleo/validador.py`) e `RepositorioDocumentos` (`infra/documentos.py`), e devolve `GeradorTemplates` conectado ao callback `on_progresso` da UI. Assim, `GeradorTemplates` não conhece `LLMClient`, `ConfiguracaoLLM`, `system_prompt` nem bibliotecas de arquivos, e `cli/app.py` fica restrito à interface de terminal.
+- **Em produção (`composicao.py` — *composition root*):** lê `ConfiguracaoLLM` (carregada de `.env` / variáveis de ambiente por `infra/config.py`), instancia `OpenAILLMClient` (usando `with` / `close()` ao final do ciclo de vida) conectando o callback `on_retentativa` da UI, injeta-o no extrator de `nucleo/prompts.py`, instancia `ValidadorMapeamento` (`nucleo/validador.py`) e `RepositorioDocumentos` (`infra/documentos.py`), e devolve `GeradorTemplates` conectado ao callback `on_progresso` da UI. Assim, `GeradorTemplates` não conhece `LLMClient`, `ConfiguracaoLLM`, `system_prompt` nem bibliotecas de arquivos, e `src/cli/app.py` fica restrito à interface de terminal.
 - **Nos testes unitários do núcleo:** cada módulo recebe fakes leves em memória (`FakeLLMClient`, `FakeRepositorioDocumentos`, `FakeExtratorMapeamento`, `FakeValidadorMapeamento`), sem rede, sem *monkeypatch* e sem importar bibliotecas externas (nos unitários de `infra/`, `monkeypatch` é utilizado apenas em `infra/config.py` para simular `os.environ`, `chdir` e falhas de I/O, e em `infra/documentos.py` para simular abas ativas inválidas em `openpyxl.load_workbook`).
 
 ### 5.1 Assinaturas, Fases (`EtapaGeracao`) e Tratamento dos Callbacks
 
-Os dois callbacks de feedback possuem assinaturas explícitas e **são sempre tratados diretamente pela camada de UI** (`cli/app.py` no terminal, ou `web/` no futuro), sem atravessar camadas intermediárias:
+Os dois callbacks de feedback possuem assinaturas explícitas e **são sempre tratados diretamente pela camada de UI** (`src/cli/app.py` no terminal, ou `web/` / interface unificada no futuro), sem atravessar camadas intermediárias:
 
 ```python
 from collections.abc import Callable
@@ -301,8 +301,8 @@ CallbackRetentativa = Callable[[int, int, str], None]
 
 | Callback | Quem define e trata a mensagem | Quem conecta na instanciação | Quem dispara em runtime |
 | :--- | :--- | :--- | :--- |
-| `on_progresso` | Camada de UI (`cli/app.py` imprime no terminal; `web/` pode atualizar etapa + log) | `composicao.py` injeta em `GeradorTemplates` | `GeradorTemplates` em cada fase de `EtapaGeracao` |
-| `on_retentativa` | Camada de UI (`cli/app.py` formata e imprime o aviso de rede/HTTP) | `composicao.py` injeta diretamente em `OpenAILLMClient` | `OpenAILLMClient` (timeout, erro de conexão sem SSL, HTTP 408/429/5xx) — **não** passa por `prompts.py` nem por `GeradorTemplates` |
+| `on_progresso` | Camada de UI (`src/cli/app.py` imprime no terminal; `web/` pode atualizar etapa + log) | `composicao.py` injeta em `GeradorTemplates` | `GeradorTemplates` em cada fase de `EtapaGeracao` |
+| `on_retentativa` | Camada de UI (`src/cli/app.py` formata e imprime o aviso de rede/HTTP) | `composicao.py` injeta diretamente em `OpenAILLMClient` | `OpenAILLMClient` (timeout, erro de conexão sem SSL, HTTP 408/429/5xx) — **não** passa por `prompts.py` nem por `GeradorTemplates` |
 
 #### Fases de `EtapaGeracao` e momentos exatos de emissão em `GeradorTemplates.gerar`
 
@@ -333,8 +333,8 @@ CallbackRetentativa = Callable[[int, int, str], None]
   - **Transporte (`infra/openai_client.py`):** `OpenAILLMClient` utiliza `temperature=0.0` padrão (validado no intervalo `[0.0, 2.0]`), `reasoning_effort=None` opcional (validado e enviado no payload apenas quando configurado) e `max_retries=0` no SDK `openai` (evitando esperas silenciosas opacas), valida tipos e valores de todos os parâmetros no construtor (`TypeError`/`ValueError`), aplica retentativas explícitas apenas para falhas transitórias (erros HTTP 5xx, 408, 429, timeout e erro de conexão não-SSL) notificando a UI via callback `on_retentativa(tentativa_atual, max_tentativas, motivo)` (conectado no construtor por `composicao.py`), expõe `close()` e *context manager* (`with`) para fechar o pool HTTP, e falha imediatamente em erros definitivos (ex.: 401/autenticação, SSL ou `finish_reason == "length"`) com mensagens amigáveis via `LLMError`.
   - **Validação semântica/JSON (`nucleo/gerador.py`):** se `ValidadorMapeamento` levantar `ValidacaoMapeamentoError`, `GeradorTemplates` realiza retentativa explícita (configurável via `max_tentativas`) reenviando o motivo do erro ao `ExtratorMapeamento` para correção antes de falhar, notificando a UI via `on_progresso`. `nucleo/prompts.py` não precisa repassar nenhum callback.
   - **Contrato da mensagem de erro de validação:** no P0, `ValidadorMapeamentoJSON` inclui na própria mensagem de `ValidacaoMapeamentoError` o identificador específico que falhou (ex.: o nome exato da coluna inexistente ou o trecho não encontrado no texto), e `GeradorTemplates` normaliza e limita esse texto em `_resumir_erro_validacao(exc)` (`.strip()` com fallback padrão e truncamento a 400 caracteres com `"..."`) antes de enviá-lo como `erro_anterior` e à notificação `RETENTATIVA_VALIDACAO`. Essa escolha foi preferida em relação a um erro genérico (que reduz a taxa de autocorreção em modelos menores como `qwen3.5:9b-q4_K_M`) ou a objetos de erro estruturados (que adicionariam complexidade ao contrato antes de haver necessidade real). Caso no futuro seja preciso separar a mensagem da UI da instrução enviada à LLM, o contrato de `erro_anterior` pode evoluir para um objeto tipado de erro sem alterar a orquestração.
-- **Separação entre UI (`cli/app.py`) e instanciação (`composicao.py`):**
-  - `cli/app.py` usa `argparse` (stdlib), define as funções de feedback para o terminal (`print`) e repassa esses callbacks para `composicao.py`, que apenas conecta cada callback ao respectivo componente (`on_retentativa` → `OpenAILLMClient`, `on_progresso` → `GeradorTemplates`). Uma futura interface `web/` poderá reutilizar `composicao.py` trocando apenas a camada de UI e seus callbacks.
+- **Separação entre UI (`src/cli/app.py`) e biblioteca (`gerador_templates/` + `composicao.py`):**
+  - `src/cli/` fica em um pacote irmão de `src/gerador_templates/` (e não dentro dele), mantendo `gerador_templates/` como uma biblioteca pura e agnóstica de interface. `src/cli/app.py` usa `argparse` (stdlib), define as funções de feedback para o terminal (`print`) e repassa esses callbacks para `composicao.py`, que apenas conecta cada callback ao respectivo componente (`on_retentativa` → `OpenAILLMClient`, `on_progresso` → `GeradorTemplates`). Na integração futura com o renderizador de documentos em massa, uma interface unificada (CLI ou Web) poderá importar `gerador_templates` diretamente e descartar/substituir `src/cli/` e `cli.py` sem alterar a biblioteca.
 - **Justificativa do uso de expressões regulares (`re`) no código:**
   - **Papel delimitado (determinismo, não semântica):** a compreensão semântica para identificar *quais* trechos do documento correspondem a *quais* colunas da planilha é responsabilidade exclusiva da LLM. As expressões regulares são usadas apenas na camada determinística para localizar e substituir esses trechos com precisão e para tokenizar tags de raciocínio na saída bruta do modelo.
   - **Substituição em passagem única sem cascata e com offsets precisos (`nucleo/regras_template.py` + `infra/documentos.py`):** uma abordagem ingênua com `str.replace()` em loop sofreria efeito cascata (um trecho curto alterando um placeholder recém-inserido ou parte de um trecho maior) e não forneceria os índices exatos (`match.start()`, `match.end()`) sobre o texto linearizado do parágrafo. Compilar todos os trechos (ordenados por comprimento decrescente e escapados com `re.escape`) em uma única regex (`compilar_padrao_mapeamento`) garante substituição em passagem única e fornece os offsets necessários para editar cirurgicamente múltiplos `runs` XML em `infra/documentos.py` preservando formatação, `<w:hyperlink>`, `<w:drawing>`, `<w:br>` e `<w:tab>`.
@@ -354,7 +354,7 @@ Os testes são organizados em três camadas com marcadores `pytest` e configurad
 
 | Camada | Localização | Marcador | Escopo |
 | :--- | :--- | :--- | :--- |
-| **Unitários** | `tests/unit/` | *(padrão — offline)* | `nucleo/` (`regras_template` em `test_regras_template.py`; `gerador` em `unit/gerador/` com fakes em memória de `RepositorioDocumentos`/`ExtratorMapeamento`/`ValidadorMapeamento`; `validador` em `unit/validador/` cobrindo limpeza, parse estrito e validação semântica; e `prompts` em `test_prompts.py` com `FakeLLMClient`), `infra/config.py` (`unit/config/`), validações e contrato de `infra/openai_client.py` (`test_openai_client.py`), contrato, configuração (`max_amostras`) e validação de aba ativa (`None`, `Chartsheet`, não tabular) de `infra/documentos.py` (`test_documentos.py`), `composicao.py` (`test_composicao.py`, cobrindo resolução de config, wiring, callbacks e ciclo de vida), e futuramente `cli/app.py`. |
+| **Unitários** | `tests/unit/` | *(padrão — offline)* | `nucleo/` (`regras_template` em `test_regras_template.py`; `gerador` em `unit/gerador/` com fakes em memória de `RepositorioDocumentos`/`ExtratorMapeamento`/`ValidadorMapeamento`; `validador` em `unit/validador/` cobrindo limpeza, parse estrito e validação semântica; e `prompts` em `test_prompts.py` com `FakeLLMClient`), `infra/config.py` (`unit/config/`), validações e contrato de `infra/openai_client.py` (`test_openai_client.py`), contrato, configuração (`max_amostras`) e validação de aba ativa (`None`, `Chartsheet`, não tabular) de `infra/documentos.py` (`test_documentos.py`), `composicao.py` (`test_composicao.py`, cobrindo resolução de config, wiring, callbacks e ciclo de vida), e futuramente `src/cli/app.py`. |
 | **Integração (offline)** | `tests/integration/` | *(padrão — offline)* | `infra/documentos.py` (`integration/documentos/`) com arquivos `.docx`/`.xlsx` reais + renderização `docxtpl` e fixtures reais (`bilhete_base.docx`, `dados_alunos.xlsx`, `docx_esperado.docx`), cobrindo ordem natural de leitura, múltiplos `runs` (formatação mista, runs vazios/adjacentes), `<w:hyperlink>`, preservação e substituição atravessando/iniciando em nós especiais (`<w:drawing>`/`<w:br>`/`<w:tab>`), chaves Jinja adjacentes, tabelas, células mescladas, subtabelas aninhadas, `data_only=True`, `Chartsheet`, planilhas sem tag `<dimension>`, gravação atômica, proteção contra sobrescrita e canário `xfail` do bug `docProps/core.xml`; integração `GeradorTemplates` + `ValidadorMapeamentoJSON` + `RepositorioDocumentosLocal` + `docxtpl` (`test_validador_documentos.py`); integração offline completa incluindo `prompts.py` (`test_gerador_integracao.py`); `infra/openai_client.py` (`test_openai_client_http.py`) e `composicao.py` (`test_composicao_integracao.py`) contra servidor HTTP/HTTPS local mockado compartilhado em `tests/integration/conftest.py` (header `Bearer`, `temperature`, `reasoning_effort`, `verify_ssl`, `on_retentativa` em 5xx/408/429/timeout/conexão, truncamento `length`, falha imediata em 401/404/SSL, resposta vazia, retentativas de transporte + validação via `criar_gerador` e `close()`/`with`). |
 | **Integração (LLM real)** | `tests/integration/` | `@pytest.mark.llm` | Smoke test do `OpenAILLMClient` e fluxo completo de `GeradorTemplates` com `obter_cenarios_fixture` / `cenarios_fixture` (`test_llm_real.py`, usando `reasoning_effort` configurado ou `"none"`), validando o template gerado e a renderização `docxtpl` contra a LLM real do `.env`. |
 | **E2E (Aceitação)** | `tests/e2e/test_happy_path.py` | `@pytest.mark.e2e` | Executa `cli.py` via `subprocess` contra a LLM real do `.env`, valida mensagens do terminal, compara o template gerado com `docx_esperado.docx`, verifica ausência dos dados originais e renderiza a 1ª linha da planilha com `docxtpl`. |
@@ -377,6 +377,6 @@ A construção segue **de dentro para fora (*inside-out*)**, começando pelas re
    - `infra/openai_client.py` — *concluído* (`tests/unit/test_openai_client.py` e `tests/integration/test_openai_client_http.py`);
    - `infra/documentos.py` — *concluído* (`tests/unit/test_documentos.py` e `tests/integration/documentos/`);
    - `infra/_validacao_llm.py` — *concluído* (validações compartilhadas de `base_url`, `api_key` e `reasoning_effort`).
-6. **Composição (`composicao.py`) — *concluído*; camada de entrega (`cli/app.py`, `cli.py`) e E2E em verde — *pendente*:**
+6. **Composição (`composicao.py`) — *concluído*; camada de entrega (`src/cli/app.py`, `cli.py`) e E2E em verde — *pendente*:**
    - `composicao.py` — *concluído*: expõe `criar_gerador(...)` como *context manager* conectando `ConfiguracaoLLM`, adaptadores de `infra/` e núcleo (`on_retentativa` no `OpenAILLMClient`, `on_progresso` no `GeradorTemplates`, encerramento com `with`/`close()`), com unitários (`tests/unit/test_composicao.py`) e integração offline (`tests/integration/test_composicao_integracao.py`);
-   - `cli/app.py` e `cli.py` — *pendente* (unitários de `argparse`/saída no terminal e execução completa de `pytest`, `pytest -m llm` e `pytest -m e2e`).
+   - `src/cli/app.py` e `cli.py` — *pendente* (unitários de `argparse`/saída no terminal e execução completa de `pytest`, `pytest -m llm` e `pytest -m e2e`).
