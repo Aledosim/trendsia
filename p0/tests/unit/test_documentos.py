@@ -1,13 +1,24 @@
 """Testes unitários em memória do adaptador de documentos (contrato e configuração)."""
 
+from pathlib import Path
 from typing import Any
 
+import openpyxl
 import pytest
 
 from gerador_templates.infra.documentos import RepositorioDocumentosLocal
 from gerador_templates.nucleo.contratos import RepositorioDocumentos
 from gerador_templates.nucleo.erros import DocumentoError, GeradorTemplatesError
 from tests.helpers import assert_satisfaz_protocolo
+
+
+class _FakeWorkbook:
+    def __init__(self, active: object) -> None:
+        self.active = active
+        self.fechado = False
+
+    def close(self) -> None:
+        self.fechado = True
 
 
 class TestContratoEConfiguracao:
@@ -36,3 +47,48 @@ class TestContratoEConfiguracao:
     def test_rejeita_max_amostras_menor_ou_igual_a_zero(self, max_amostras: int) -> None:
         with pytest.raises(ValueError, match="max_amostras"):
             RepositorioDocumentosLocal(max_amostras=max_amostras)
+
+
+class TestValidacaoAbaPlanilha:
+    def test_rejeita_planilha_sem_aba_ativa(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        caminho = tmp_path / "sem_aba_ativa.xlsx"
+        caminho.touch()
+        fake_wb = _FakeWorkbook(active=None)
+        monkeypatch.setattr(
+            "gerador_templates.infra.documentos.openpyxl.load_workbook",
+            lambda *_args, **_kwargs: fake_wb,
+        )
+
+        with pytest.raises(DocumentoError, match="não possui aba ativa"):
+            RepositorioDocumentosLocal().ler_planilha(caminho)
+
+        assert fake_wb.fechado is True
+
+    @pytest.mark.parametrize("usar_chartsheet", [True, False])
+    def test_rejeita_planilha_com_aba_ativa_nao_tabular(
+        self,
+        usar_chartsheet: bool,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        caminho = tmp_path / "aba_nao_tabular.xlsx"
+        caminho.touch()
+        aba_invalida: object = (
+            openpyxl.Workbook().create_chartsheet("Grafico")
+            if usar_chartsheet
+            else object()
+        )
+        fake_wb = _FakeWorkbook(active=aba_invalida)
+        monkeypatch.setattr(
+            "gerador_templates.infra.documentos.openpyxl.load_workbook",
+            lambda *_args, **_kwargs: fake_wb,
+        )
+
+        with pytest.raises(DocumentoError, match="não é uma tabela de dados"):
+            RepositorioDocumentosLocal().ler_planilha(caminho)
+
+        assert fake_wb.fechado is True
