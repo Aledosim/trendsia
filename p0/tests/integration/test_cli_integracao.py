@@ -264,3 +264,80 @@ class TestCLISubprocesso:
         assert "sk-segredo-invalido" not in resultado.stderr
         assert "Traceback" not in resultado.stderr
         assert not docx_saida.exists()
+
+    def test_suporta_caminhos_com_espacos_e_acentos(
+        self,
+        tmp_path: Path,
+        servidor_http: ServidorMockLLM,
+    ) -> None:
+        pasta_entrada = tmp_path / "documentos escolares"
+        pasta_saida = tmp_path / "saída final"
+        pasta_entrada.mkdir()
+        pasta_saida.mkdir()
+
+        docx_entrada = criar_docx(
+            pasta_entrada / "bilhete ação.docx",
+            ["Aluna: Sofia Alves."],
+        )
+        xlsx_entrada = criar_xlsx(
+            pasta_entrada / "dados turma.xlsx",
+            [["Nome_Aluno"], ["Caio Mendes"]],
+        )
+        docx_saida = pasta_saida / "template final.docx"
+        servidor_http.enfileirar_sucesso(json.dumps({"Sofia Alves": "Nome_Aluno"}))
+
+        resultado = _executar_cli(
+            [
+                "gerar-template",
+                str(docx_entrada),
+                str(xlsx_entrada),
+                "--saida",
+                str(docx_saida),
+            ],
+            cwd=tmp_path,
+            env=_ambiente_limpo(
+                LLM_API_KEY="sk-teste-cli",
+                LLM_BASE_URL=servidor_http.base_url,
+                LLM_TIMEOUT="5",
+            ),
+        )
+
+        assert resultado.returncode == 0, resultado.stderr
+        assert docx_saida.is_file()
+        assert ler_paragrafos_docx(docx_saida) == ["Aluna: {{ Nome_Aluno }}."]
+
+    def test_rejeita_saida_igual_a_entrada_sem_chamar_llm(
+        self,
+        tmp_path: Path,
+        servidor_http: ServidorMockLLM,
+    ) -> None:
+        docx_entrada = criar_docx(tmp_path / "base.docx", ["Olá Maria."])
+        xlsx_entrada = criar_xlsx(tmp_path / "dados.xlsx", [["Nome"], ["Maria"]])
+
+        resultado = _executar_cli(
+            [
+                "gerar-template",
+                str(docx_entrada),
+                str(xlsx_entrada),
+                "--saida",
+                str(docx_entrada),
+            ],
+            cwd=tmp_path,
+            env=_ambiente_limpo(
+                LLM_API_KEY="sk-teste-cli",
+                LLM_BASE_URL=servidor_http.base_url,
+            ),
+        )
+
+        assert resultado.returncode == 1
+        assert resultado.stderr.strip() != ""
+        assert "Traceback" not in resultado.stderr
+        assert servidor_http.requisicoes == []
+
+    def test_exibe_ajuda_e_codigo_2_para_uso_incompleto(self, tmp_path: Path) -> None:
+        ajuda = _executar_cli(["--help"], cwd=tmp_path, env=_ambiente_limpo())
+        assert ajuda.returncode == 0
+        assert "gerar-template" in ajuda.stdout
+
+        incompleto = _executar_cli([], cwd=tmp_path, env=_ambiente_limpo())
+        assert incompleto.returncode == 2

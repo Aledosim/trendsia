@@ -42,14 +42,18 @@ class _GerenciadorGeradorFake:
         self._on_retentativa = on_retentativa
         self._ao_gerar = ao_gerar
         self._erro_ao_entrar = erro_ao_entrar
+        self.entrou = False
+        self.saiu = False
         self.chamadas_gerar: list[tuple[Path, Path, Path]] = []
 
     def __enter__(self) -> "_GerenciadorGeradorFake":
+        self.entrou = True
         if self._erro_ao_entrar is not None:
             raise self._erro_ao_entrar
         return self
 
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        self.saiu = True
         return None
 
     def gerar(
@@ -125,6 +129,24 @@ class TestParserCLI:
             parser.parse_args(argv)
         assert exc_info.value.code == 2
 
+    def test_help_exibe_subcomando_e_opcao_saida(
+        self,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        parser = criar_parser()
+        with pytest.raises(SystemExit) as exc_info:
+            parser.parse_args(["--help"])
+        assert exc_info.value.code == 0
+        captura = capsys.readouterr()
+        assert "gerar-template" in captura.out
+
+        with pytest.raises(SystemExit) as exc_info_sub:
+            parser.parse_args(["gerar-template", "--help"])
+        assert exc_info_sub.value.code == 0
+        captura_sub = capsys.readouterr()
+        assert "--saida" in captura_sub.out
+        assert "-o" in captura_sub.out
+
 
 class TestExecucaoMain:
     def test_executa_fluxo_completo_repassa_caminhos_e_imprime_progresso(
@@ -192,6 +214,8 @@ class TestExecucaoMain:
         assert codigo == 0
         mock_criar.assert_called_once()
         assert len(instancias) == 1
+        assert instancias[0].entrou is True
+        assert instancias[0].saiu is True
         assert instancias[0].chamadas_gerar == [
             (Path("pasta/bilhete.docx"), Path("pasta/alunos.xlsx"), Path("saida/template.docx"))
         ]
@@ -205,6 +229,31 @@ class TestExecucaoMain:
         assert "tentativa 1/3" in stdout
         assert "saida/template.docx" in stdout
         assert captura.err == ""
+
+    def test_main_usa_sys_argv_quando_argv_for_none(
+        self,
+        mocker: MockerFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        instancias: list[_GerenciadorGeradorFake] = []
+
+        def _fabricar(**kwargs: Any) -> _GerenciadorGeradorFake:
+            fake = _GerenciadorGeradorFake(**kwargs)
+            instancias.append(fake)
+            return fake
+
+        mocker.patch("cli.app.criar_gerador", side_effect=_fabricar)
+        monkeypatch.setattr(
+            "sys.argv",
+            ["cli.py", "gerar-template", "doc.docx", "planilha.xlsx", "-o", "out.docx"],
+        )
+
+        codigo = main()
+
+        assert codigo == 0
+        assert instancias[0].chamadas_gerar == [
+            (Path("doc.docx"), Path("planilha.xlsx"), Path("out.docx"))
+        ]
 
     def test_on_retentativa_imprime_aviso_em_stderr(
         self,
