@@ -10,7 +10,7 @@ PROJECT_DIR = TESTS_DIR.parent
 
 # Garante que `import tests.helpers` funcione independentemente de como o pytest for invocado.
 if str(PROJECT_DIR) not in sys.path:
-    sys.path.insert(0, str(PROJECT_DIR))
+    sys.path.append(str(PROJECT_DIR))
 
 
 @pytest.fixture

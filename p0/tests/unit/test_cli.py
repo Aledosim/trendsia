@@ -1,0 +1,297 @@
+"""Testes unitários da camada de interface de terminal (src/cli/app.py)."""
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pytest_mock import MockerFixture
+
+from cli.app import criar_parser, main
+from gerador_templates.nucleo.contratos import EtapaGeracao, ResultadoGeracao
+from gerador_templates.nucleo.erros import (
+    ConfiguracaoError,
+    DocumentoError,
+    LLMError,
+    ValidacaoMapeamentoError,
+)
+
+
+class _GerenciadorGeradorFake:
+    """Context manager fake que substitui `criar_gerador` nos testes unitários."""
+
+    def __init__(
+        self,
+        *,
+        on_progresso: Callable[[EtapaGeracao, str], None] | None = None,
+        on_retentativa: Callable[[int, int, str], None] | None = None,
+        ao_gerar: Callable[
+            [
+                Path,
+                Path,
+                Path,
+                Callable[[EtapaGeracao, str], None] | None,
+                Callable[[int, int, str], None] | None,
+            ],
+            ResultadoGeracao,
+        ]
+        | None = None,
+        erro_ao_entrar: Exception | None = None,
+    ) -> None:
+        self._on_progresso = on_progresso
+        self._on_retentativa = on_retentativa
+        self._ao_gerar = ao_gerar
+        self._erro_ao_entrar = erro_ao_entrar
+        self.chamadas_gerar: list[tuple[Path, Path, Path]] = []
+
+    def __enter__(self) -> "_GerenciadorGeradorFake":
+        if self._erro_ao_entrar is not None:
+            raise self._erro_ao_entrar
+        return self
+
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        return None
+
+    def gerar(
+        self,
+        docx_entrada: Path,
+        xlsx_entrada: Path,
+        docx_saida: Path,
+    ) -> ResultadoGeracao:
+        self.chamadas_gerar.append((docx_entrada, xlsx_entrada, docx_saida))
+        if self._ao_gerar is not None:
+            return self._ao_gerar(
+                docx_entrada,
+                xlsx_entrada,
+                docx_saida,
+                self._on_progresso,
+                self._on_retentativa,
+            )
+        return ResultadoGeracao(
+            mapeamento={"João": "Nome_Aluno"},
+            caminho_saida=docx_saida,
+            tentativas_utilizadas=1,
+        )
+
+
+class TestParserCLI:
+    def test_interpreta_subcomando_gerar_template_com_saida_longa(self) -> None:
+        parser = criar_parser()
+        args = parser.parse_args(
+            [
+                "gerar-template",
+                "entrada.docx",
+                "dados.xlsx",
+                "--saida",
+                "template.docx",
+            ]
+        )
+
+        assert args.comando == "gerar-template"
+        assert args.docx == Path("entrada.docx")
+        assert args.xlsx == Path("dados.xlsx")
+        assert args.saida == Path("template.docx")
+
+    def test_interpreta_subcomando_gerar_template_com_alias_curto(self) -> None:
+        parser = criar_parser()
+        args = parser.parse_args(
+            [
+                "gerar-template",
+                "entrada.docx",
+                "dados.xlsx",
+                "-o",
+                "template.docx",
+            ]
+        )
+
+        assert args.saida == Path("template.docx")
+
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            [],
+            ["gerar-template"],
+            ["gerar-template", "entrada.docx"],
+            ["gerar-template", "entrada.docx", "dados.xlsx"],
+            ["comando-invalido", "a.docx", "b.xlsx", "--saida", "c.docx"],
+        ],
+    )
+    def test_rejeita_argumentos_ausentes_ou_subcomando_invalido(
+        self,
+        argv: list[str],
+    ) -> None:
+        parser = criar_parser()
+        with pytest.raises(SystemExit) as exc_info:
+            parser.parse_args(argv)
+        assert exc_info.value.code == 2
+
+
+class TestExecucaoMain:
+    def test_executa_fluxo_completo_repassa_caminhos_e_imprime_progresso(
+        self,
+        mocker: MockerFixture,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        instancias: list[_GerenciadorGeradorFake] = []
+
+        def _ao_gerar(
+            docx_entrada: Path,
+            xlsx_entrada: Path,
+            docx_saida: Path,
+            on_progresso: Callable[[EtapaGeracao, str], None] | None,
+            on_retentativa: Callable[[int, int, str], None] | None,
+        ) -> ResultadoGeracao:
+            assert on_progresso is not None
+            assert on_retentativa is not None
+            on_progresso(EtapaGeracao.LEITURA_DOCX, f"Documento base lido: {docx_entrada.name}")
+            on_progresso(EtapaGeracao.LEITURA_PLANILHA, f"Planilha lida: {xlsx_entrada.name}")
+            on_progresso(
+                EtapaGeracao.EXTRACAO_MAPEAMENTO,
+                "Analisando documento e gerando mapeamento...",
+            )
+            on_progresso(
+                EtapaGeracao.RETENTATIVA_VALIDACAO,
+                "Tentativa 1/3 falhou (Coluna inexistente). Tentando corrigir...",
+            )
+            on_progresso(
+                EtapaGeracao.VALIDACAO_MAPEAMENTO,
+                "Campos mapeados: João Silva -> Nome_Aluno",
+            )
+            on_progresso(EtapaGeracao.GRAVACAO_TEMPLATE, f"Template salvo em: {docx_saida}")
+            return ResultadoGeracao(
+                mapeamento={"João Silva": "Nome_Aluno"},
+                caminho_saida=docx_saida,
+                tentativas_utilizadas=2,
+            )
+
+        def _fabricar_gerador(
+            *,
+            on_progresso: Callable[[EtapaGeracao, str], None] | None = None,
+            on_retentativa: Callable[[int, int, str], None] | None = None,
+        ) -> _GerenciadorGeradorFake:
+            fake = _GerenciadorGeradorFake(
+                on_progresso=on_progresso,
+                on_retentativa=on_retentativa,
+                ao_gerar=_ao_gerar,
+            )
+            instancias.append(fake)
+            return fake
+
+        mock_criar = mocker.patch("cli.app.criar_gerador", side_effect=_fabricar_gerador)
+
+        codigo = main(
+            [
+                "gerar-template",
+                "pasta/bilhete.docx",
+                "pasta/alunos.xlsx",
+                "--saida",
+                "saida/template.docx",
+            ]
+        )
+
+        assert codigo == 0
+        mock_criar.assert_called_once()
+        assert len(instancias) == 1
+        assert instancias[0].chamadas_gerar == [
+            (Path("pasta/bilhete.docx"), Path("pasta/alunos.xlsx"), Path("saida/template.docx"))
+        ]
+
+        captura = capsys.readouterr()
+        stdout = captura.out.lower()
+        assert "bilhete.docx" in stdout
+        assert "alunos.xlsx" in stdout
+        assert "analis" in stdout or "gerando" in stdout
+        assert "nome_aluno" in stdout
+        assert "tentativa 1/3" in stdout
+        assert "saida/template.docx" in stdout
+        assert captura.err == ""
+
+    def test_on_retentativa_imprime_aviso_em_stderr(
+        self,
+        mocker: MockerFixture,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        def _ao_gerar(
+            docx_entrada: Path,
+            xlsx_entrada: Path,
+            docx_saida: Path,
+            on_progresso: Callable[[EtapaGeracao, str], None] | None,
+            on_retentativa: Callable[[int, int, str], None] | None,
+        ) -> ResultadoGeracao:
+            assert on_retentativa is not None
+            on_retentativa(1, 3, "Timeout na requisição")
+            return ResultadoGeracao(
+                mapeamento={"João": "Nome_Aluno"},
+                caminho_saida=docx_saida,
+                tentativas_utilizadas=1,
+            )
+
+        mocker.patch(
+            "cli.app.criar_gerador",
+            side_effect=lambda **kwargs: _GerenciadorGeradorFake(
+                on_progresso=kwargs.get("on_progresso"),
+                on_retentativa=kwargs.get("on_retentativa"),
+                ao_gerar=_ao_gerar,
+            ),
+        )
+
+        codigo = main(
+            ["gerar-template", "a.docx", "b.xlsx", "--saida", "c.docx"]
+        )
+
+        assert codigo == 0
+        captura = capsys.readouterr()
+        assert "1/3" in captura.err
+        assert "timeout na requisição" in captura.err.lower()
+
+
+class TestTratamentoErrosCLI:
+    @pytest.mark.parametrize(
+        ("classe_erro", "mensagem"),
+        [
+            (ConfiguracaoError, "Variável LLM_API_KEY não definida."),
+            (DocumentoError, "Arquivo .docx não encontrado."),
+            (LLMError, "Falha de autenticação no provedor."),
+            (ValidacaoMapeamentoError, "Coluna 'Inexistente' não existe na planilha."),
+        ],
+    )
+    def test_retorna_codigo_1_e_mensagem_amigavel_para_erros_de_dominio(
+        self,
+        mocker: MockerFixture,
+        capsys: pytest.CaptureFixture[str],
+        classe_erro: type[Exception],
+        mensagem: str,
+    ) -> None:
+        mocker.patch(
+            "cli.app.criar_gerador",
+            side_effect=lambda **kwargs: _GerenciadorGeradorFake(
+                erro_ao_entrar=classe_erro(mensagem)
+            ),
+        )
+
+        codigo = main(["gerar-template", "a.docx", "b.xlsx", "--saida", "c.docx"])
+
+        assert codigo == 1
+        captura = capsys.readouterr()
+        assert captura.out == ""
+        assert mensagem in captura.err
+        assert "Traceback" not in captura.err
+
+    def test_retorna_codigo_130_quando_interrompido_pelo_usuario(
+        self,
+        mocker: MockerFixture,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        mocker.patch(
+            "cli.app.criar_gerador",
+            side_effect=lambda **kwargs: _GerenciadorGeradorFake(
+                erro_ao_entrar=KeyboardInterrupt()
+            ),
+        )
+
+        codigo = main(["gerar-template", "a.docx", "b.xlsx", "--saida", "c.docx"])
+
+        assert codigo == 130
+        captura = capsys.readouterr()
+        assert "cancelad" in captura.err.lower() or "interrompid" in captura.err.lower()
+        assert "Traceback" not in captura.err

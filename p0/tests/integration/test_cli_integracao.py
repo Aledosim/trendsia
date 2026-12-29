@@ -1,0 +1,266 @@
+"""Testes de integração offline da CLI (`cli.py`) via subprocesso e HTTP mockado."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+from tests.conftest import PROJECT_DIR
+from tests.helpers import (
+    criar_docx,
+    criar_xlsx,
+    ler_paragrafos_docx,
+    renderizar_docxtpl,
+)
+from tests.integration.conftest import ServidorMockLLM
+
+_CHAVES_AMBIENTE_REMOVIDAS = (
+    "LLM_API_KEY",
+    "LLM_BASE_URL",
+    "LLM_PROXY_PORT",
+    "LLM_MODEL",
+    "LLM_TIMEOUT",
+    "LLM_VERIFY_SSL",
+    "LLM_REASONING_EFFORT",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+)
+
+
+def _ambiente_limpo(**extras: str) -> dict[str, str]:
+    env = os.environ.copy()
+    for chave in _CHAVES_AMBIENTE_REMOVIDAS:
+        env.pop(chave, None)
+    env.update(extras)
+    return env
+
+
+def _executar_cli(
+    args: list[str],
+    *,
+    cwd: Path,
+    env: dict[str, str],
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(PROJECT_DIR / "cli.py"), *args],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
+class TestCLISubprocesso:
+    def test_gera_template_com_sucesso_e_renderiza_com_docxtpl(
+        self,
+        tmp_path: Path,
+        servidor_http: ServidorMockLLM,
+    ) -> None:
+        docx_entrada = criar_docx(
+            tmp_path / "aviso_base.docx",
+            ["Prezada Carla Mendes, o aluno Pedro Lima teve 3 faltas em História."],
+        )
+        xlsx_entrada = criar_xlsx(
+            tmp_path / "turma.xlsx",
+            [
+                ["Nome_Responsavel", "Nome_Aluno", "Faltas", "Disciplina"],
+                ["Lucas Souza", "Marina Souza", 2, "Geografia"],
+            ],
+        )
+        docx_saida = tmp_path / "aviso_template.docx"
+
+        servidor_http.enfileirar_sucesso(
+            json.dumps(
+                {
+                    "Carla Mendes": "Nome_Responsavel",
+                    "Pedro Lima": "Nome_Aluno",
+                    "3": "Faltas",
+                    "História": "Disciplina",
+                },
+                ensure_ascii=False,
+            )
+        )
+
+        resultado = _executar_cli(
+            [
+                "gerar-template",
+                str(docx_entrada),
+                str(xlsx_entrada),
+                "--saida",
+                str(docx_saida),
+            ],
+            cwd=tmp_path,
+            env=_ambiente_limpo(
+                LLM_API_KEY="sk-teste-cli",
+                LLM_BASE_URL=servidor_http.base_url,
+                LLM_TIMEOUT="5",
+            ),
+        )
+
+        assert resultado.returncode == 0, (
+            f"CLI falhou.\nSTDOUT:\n{resultado.stdout}\nSTDERR:\n{resultado.stderr}"
+        )
+        assert resultado.stderr == ""
+        stdout = resultado.stdout.lower()
+        assert "aviso_base.docx" in stdout
+        assert "turma.xlsx" in stdout
+        assert "analis" in stdout or "gerando" in stdout
+        for coluna in ("nome_responsavel", "nome_aluno", "faltas", "disciplina"):
+            assert coluna in stdout
+        assert str(docx_saida).lower() in stdout
+
+        assert docx_saida.is_file()
+        assert ler_paragrafos_docx(docx_saida) == [
+            "Prezada {{ Nome_Responsavel }}, o aluno {{ Nome_Aluno }} teve "
+            "{{ Faltas }} faltas em {{ Disciplina }}."
+        ]
+
+        renderizado = renderizar_docxtpl(
+            docx_saida,
+            {
+                "Nome_Responsavel": "Lucas Souza",
+                "Nome_Aluno": "Marina Souza",
+                "Faltas": 2,
+                "Disciplina": "Geografia",
+            },
+            tmp_path / "renderizado.docx",
+        )
+        assert [p.text for p in renderizado.paragraphs] == [
+            "Prezada Lucas Souza, o aluno Marina Souza teve 2 faltas em Geografia."
+        ]
+
+    def test_exibe_retentativas_de_transporte_e_validacao_no_terminal(
+        self,
+        tmp_path: Path,
+        servidor_http: ServidorMockLLM,
+    ) -> None:
+        docx_entrada = criar_docx(
+            tmp_path / "bilhete.docx",
+            ["Aluno: Marcos Oliveira."],
+        )
+        xlsx_entrada = criar_xlsx(
+            tmp_path / "alunos.xlsx",
+            [
+                ["Nome_Aluno"],
+                ["Beatriz Costa"],
+            ],
+        )
+        docx_saida = tmp_path / "template.docx"
+
+        # 1) Erro HTTP transitório -> aciona on_retentativa
+        servidor_http.enfileirar_erro(503, "Serviço temporariamente indisponível")
+        # 2) Resposta com coluna inexistente -> aciona RETENTATIVA_VALIDACAO
+        servidor_http.enfileirar_sucesso(json.dumps({"Marcos Oliveira": "Coluna_Errada"}))
+        # 3) Resposta válida
+        servidor_http.enfileirar_sucesso(json.dumps({"Marcos Oliveira": "Nome_Aluno"}))
+
+        resultado = _executar_cli(
+            [
+                "gerar-template",
+                str(docx_entrada),
+                str(xlsx_entrada),
+                "-o",
+                str(docx_saida),
+            ],
+            cwd=tmp_path,
+            env=_ambiente_limpo(
+                LLM_API_KEY="sk-teste-cli",
+                LLM_BASE_URL=servidor_http.base_url,
+                LLM_TIMEOUT="5",
+            ),
+        )
+
+        assert resultado.returncode == 0, resultado.stderr
+        assert "1/3" in resultado.stderr
+        assert "tentativa 1/3" in resultado.stdout.lower()
+        assert ler_paragrafos_docx(docx_saida) == ["Aluno: {{ Nome_Aluno }}."]
+
+    def test_retorna_erro_amigavel_sem_configuracao_llm(self, tmp_path: Path) -> None:
+        docx_entrada = criar_docx(tmp_path / "base.docx", ["Olá Maria."])
+        xlsx_entrada = criar_xlsx(tmp_path / "dados.xlsx", [["Nome"], ["Maria"]])
+        docx_saida = tmp_path / "saida.docx"
+
+        resultado = _executar_cli(
+            [
+                "gerar-template",
+                str(docx_entrada),
+                str(xlsx_entrada),
+                "--saida",
+                str(docx_saida),
+            ],
+            cwd=tmp_path,
+            env=_ambiente_limpo(),
+        )
+
+        assert resultado.returncode == 1
+        assert "LLM_API_KEY" in resultado.stderr
+        assert "Traceback" not in resultado.stderr
+        assert not docx_saida.exists()
+
+    def test_retorna_erro_amigavel_quando_arquivo_entrada_nao_existe(
+        self,
+        tmp_path: Path,
+        servidor_http: ServidorMockLLM,
+    ) -> None:
+        xlsx_entrada = criar_xlsx(tmp_path / "dados.xlsx", [["Nome"], ["Maria"]])
+        docx_saida = tmp_path / "saida.docx"
+
+        resultado = _executar_cli(
+            [
+                "gerar-template",
+                str(tmp_path / "inexistente.docx"),
+                str(xlsx_entrada),
+                "--saida",
+                str(docx_saida),
+            ],
+            cwd=tmp_path,
+            env=_ambiente_limpo(
+                LLM_API_KEY="sk-teste-cli",
+                LLM_BASE_URL=servidor_http.base_url,
+            ),
+        )
+
+        assert resultado.returncode == 1
+        assert resultado.stderr.strip() != ""
+        assert "Traceback" not in resultado.stderr
+        assert servidor_http.requisicoes == []
+
+    def test_retorna_erro_amigavel_quando_llm_rejeita_autenticacao(
+        self,
+        tmp_path: Path,
+        servidor_http: ServidorMockLLM,
+    ) -> None:
+        docx_entrada = criar_docx(tmp_path / "base.docx", ["Olá Maria."])
+        xlsx_entrada = criar_xlsx(tmp_path / "dados.xlsx", [["Nome"], ["Maria"]])
+        docx_saida = tmp_path / "saida.docx"
+        servidor_http.enfileirar_erro(401, "Chave inválida")
+
+        resultado = _executar_cli(
+            [
+                "gerar-template",
+                str(docx_entrada),
+                str(xlsx_entrada),
+                "--saida",
+                str(docx_saida),
+            ],
+            cwd=tmp_path,
+            env=_ambiente_limpo(
+                LLM_API_KEY="sk-segredo-invalido",
+                LLM_BASE_URL=servidor_http.base_url,
+                LLM_TIMEOUT="5",
+            ),
+        )
+
+        assert resultado.returncode == 1
+        assert resultado.stderr.strip() != ""
+        assert "sk-segredo-invalido" not in resultado.stderr
+        assert "Traceback" not in resultado.stderr
+        assert not docx_saida.exists()
