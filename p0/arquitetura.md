@@ -94,7 +94,7 @@ p0/
     │   ├── validador/                      # Limpeza, parse estrito e validação semântica de JSON (test_validador_*.py)
     │   ├── test_regras_template.py         # Regras compartilhadas de colunas, placeholders, fronteiras de palavra e caminho de saída
     │   ├── test_prompts.py                 # Montagem de prompts, validação fail-fast e delegação de ExtratorMapeamentoLLM
-    │   ├── test_documentos.py              # Contrato e configuração (max_amostras) de RepositorioDocumentosLocal
+    │   ├── test_documentos.py              # Contrato, configuração (max_amostras) e validação de aba ativa (None/Chartsheet) de RepositorioDocumentosLocal
     │   ├── test_openai_client.py           # Validações de parâmetros e contrato do OpenAILLMClient
     │   └── test_composicao.py              # Wiring, resolução de config, callbacks e ciclo de vida de criar_gerador
     ├── integration/                        # Testes de integração (arquivos reais, HTTP mockado e @pytest.mark.llm)
@@ -113,7 +113,7 @@ p0/
 
 ## 3. Responsabilidades dos Módulos
 
-Cada módulo possui uma única responsabilidade bem delimitada, com regra de dependência estrita: **nada em `nucleo/` importa `openai`, `httpx`/`httpx2`, `dotenv`, `docx` ou `openpyxl`**.
+Cada módulo possui uma única responsabilidade bem delimitada, com regra de dependência estrita: **nada em `nucleo/` importa `openai`, `httpx`, `dotenv`, `docx` ou `openpyxl`**.
 
 | Módulo | Responsabilidade | Depende de HTTP/LLM? | Depende de `.docx`/`.xlsx`? |
 | :--- | :--- | :---: | :---: |
@@ -172,7 +172,7 @@ sequenceDiagram
     participant LLM as LLMClient (openai_client.py)
     participant Val as ValidadorMapeamento (validador.py)
 
-    CLI->>Comp: criar_gerador(config, on_progresso, on_retentativa)
+    CLI->>Comp: with criar_gerador(config, on_progresso=..., on_retentativa=...)
     Comp-->>CLI: instancia de GeradorTemplates
     CLI->>Ger: gerar(docx_entrada, xlsx_entrada, docx_saida)
     Ger->>Regras: validar_caminho_saida(docx_entrada, docx_saida)
@@ -200,6 +200,7 @@ sequenceDiagram
     Note over Docs: abre docx_entrada, substitui trecho por "{{ Coluna }}" e grava docx_saida atomicamente
     Docs-->>Ger: None
     Ger-->>CLI: ResultadoGeracao(mapeamento, caminho_saida, tentativas_utilizadas)
+    Note over Comp,LLM: ao sair do bloco with, composicao.py fecha o OpenAILLMClient
 ```
 
 ---
@@ -279,7 +280,7 @@ class ValidadorMapeamento(Protocol):
 ```
 
 - **Em produção (`composicao.py` — *composition root*):** lê `ConfiguracaoLLM` (carregada de `.env` / variáveis de ambiente por `infra/config.py`), instancia `OpenAILLMClient` (usando `with` / `close()` ao final do ciclo de vida) conectando o callback `on_retentativa` da UI, injeta-o no extrator de `nucleo/prompts.py`, instancia `ValidadorMapeamento` (`nucleo/validador.py`) e `RepositorioDocumentos` (`infra/documentos.py`), e devolve `GeradorTemplates` conectado ao callback `on_progresso` da UI. Assim, `GeradorTemplates` não conhece `LLMClient`, `ConfiguracaoLLM`, `system_prompt` nem bibliotecas de arquivos, e `cli/app.py` fica restrito à interface de terminal.
-- **Nos testes unitários do núcleo:** cada módulo recebe fakes leves em memória (`FakeLLMClient`, `FakeRepositorioDocumentos`, `FakeExtratorMapeamento`, `FakeValidadorMapeamento`), sem rede, sem *monkeypatch* e sem importar bibliotecas externas (os unitários de `infra/config.py` utilizam `monkeypatch` apenas para simular `os.environ`, `chdir` e falhas de I/O).
+- **Nos testes unitários do núcleo:** cada módulo recebe fakes leves em memória (`FakeLLMClient`, `FakeRepositorioDocumentos`, `FakeExtratorMapeamento`, `FakeValidadorMapeamento`), sem rede, sem *monkeypatch* e sem importar bibliotecas externas (nos unitários de `infra/`, `monkeypatch` é utilizado apenas em `infra/config.py` para simular `os.environ`, `chdir` e falhas de I/O, e em `infra/documentos.py` para simular abas ativas inválidas em `openpyxl.load_workbook`).
 
 ### 5.1 Assinaturas, Fases (`EtapaGeracao`) e Tratamento dos Callbacks
 
@@ -353,8 +354,8 @@ Os testes são organizados em três camadas com marcadores `pytest` e configurad
 
 | Camada | Localização | Marcador | Escopo |
 | :--- | :--- | :--- | :--- |
-| **Unitários** | `tests/unit/` | *(padrão — offline)* | `nucleo/` (`regras_template` em `test_regras_template.py`; `gerador` em `unit/gerador/` com fakes em memória de `RepositorioDocumentos`/`ExtratorMapeamento`/`ValidadorMapeamento`; `validador` em `unit/validador/` cobrindo limpeza, parse estrito e validação semântica; e `prompts` em `test_prompts.py` com `FakeLLMClient`), `infra/config.py` (`unit/config/`), validações e contrato de `infra/openai_client.py` (`test_openai_client.py`), contrato/configuração de `infra/documentos.py` (`test_documentos.py`), `composicao.py` (`test_composicao.py`, cobrindo resolução de config, wiring, callbacks e ciclo de vida), e futuramente `cli/app.py`. |
-| **Integração (offline)** | `tests/integration/` | *(padrão — offline)* | `infra/documentos.py` (`integration/documentos/`) com arquivos `.docx`/`.xlsx` reais + renderização `docxtpl` e fixtures reais (`bilhete_base.docx`, `dados_alunos.xlsx`, `docx_esperado.docx`), cobrindo ordem natural de leitura, múltiplos `runs` (formatação mista, runs vazios/adjacentes), `<w:hyperlink>`, preservação de `<w:drawing>`/`<w:br>`/`<w:tab>`, chaves Jinja adjacentes, tabelas, células mescladas, subtabelas aninhadas, `data_only=True`, `Chartsheet`, planilhas sem tag `<dimension>`, gravação atômica, proteção contra sobrescrita e canário `xfail` do bug `docProps/core.xml`; integração `GeradorTemplates` + `ValidadorMapeamentoJSON` + `RepositorioDocumentosLocal` + `docxtpl` (`test_validador_documentos.py`); integração offline completa incluindo `prompts.py` (`test_gerador_integracao.py`); `infra/openai_client.py` (`test_openai_client_http.py`) e `composicao.py` (`test_composicao_integracao.py`) contra servidor HTTP/HTTPS local mockado compartilhado em `tests/integration/conftest.py` (header `Bearer`, `temperature`, `reasoning_effort`, `verify_ssl`, `on_retentativa` em 5xx/408/429/timeout/conexão, truncamento `length`, falha imediata em 401/404/SSL, resposta vazia, retentativas de transporte + validação via `criar_gerador` e `close()`/`with`). |
+| **Unitários** | `tests/unit/` | *(padrão — offline)* | `nucleo/` (`regras_template` em `test_regras_template.py`; `gerador` em `unit/gerador/` com fakes em memória de `RepositorioDocumentos`/`ExtratorMapeamento`/`ValidadorMapeamento`; `validador` em `unit/validador/` cobrindo limpeza, parse estrito e validação semântica; e `prompts` em `test_prompts.py` com `FakeLLMClient`), `infra/config.py` (`unit/config/`), validações e contrato de `infra/openai_client.py` (`test_openai_client.py`), contrato, configuração (`max_amostras`) e validação de aba ativa (`None`, `Chartsheet`, não tabular) de `infra/documentos.py` (`test_documentos.py`), `composicao.py` (`test_composicao.py`, cobrindo resolução de config, wiring, callbacks e ciclo de vida), e futuramente `cli/app.py`. |
+| **Integração (offline)** | `tests/integration/` | *(padrão — offline)* | `infra/documentos.py` (`integration/documentos/`) com arquivos `.docx`/`.xlsx` reais + renderização `docxtpl` e fixtures reais (`bilhete_base.docx`, `dados_alunos.xlsx`, `docx_esperado.docx`), cobrindo ordem natural de leitura, múltiplos `runs` (formatação mista, runs vazios/adjacentes), `<w:hyperlink>`, preservação e substituição atravessando/iniciando em nós especiais (`<w:drawing>`/`<w:br>`/`<w:tab>`), chaves Jinja adjacentes, tabelas, células mescladas, subtabelas aninhadas, `data_only=True`, `Chartsheet`, planilhas sem tag `<dimension>`, gravação atômica, proteção contra sobrescrita e canário `xfail` do bug `docProps/core.xml`; integração `GeradorTemplates` + `ValidadorMapeamentoJSON` + `RepositorioDocumentosLocal` + `docxtpl` (`test_validador_documentos.py`); integração offline completa incluindo `prompts.py` (`test_gerador_integracao.py`); `infra/openai_client.py` (`test_openai_client_http.py`) e `composicao.py` (`test_composicao_integracao.py`) contra servidor HTTP/HTTPS local mockado compartilhado em `tests/integration/conftest.py` (header `Bearer`, `temperature`, `reasoning_effort`, `verify_ssl`, `on_retentativa` em 5xx/408/429/timeout/conexão, truncamento `length`, falha imediata em 401/404/SSL, resposta vazia, retentativas de transporte + validação via `criar_gerador` e `close()`/`with`). |
 | **Integração (LLM real)** | `tests/integration/` | `@pytest.mark.llm` | Smoke test do `OpenAILLMClient` e fluxo completo de `GeradorTemplates` com `obter_cenarios_fixture` / `cenarios_fixture` (`test_llm_real.py`, usando `reasoning_effort` configurado ou `"none"`), validando o template gerado e a renderização `docxtpl` contra a LLM real do `.env`. |
 | **E2E (Aceitação)** | `tests/e2e/test_happy_path.py` | `@pytest.mark.e2e` | Executa `cli.py` via `subprocess` contra a LLM real do `.env`, valida mensagens do terminal, compara o template gerado com `docx_esperado.docx`, verifica ausência dos dados originais e renderiza a 1ª linha da planilha com `docxtpl`. |
 
@@ -367,13 +368,15 @@ A construção segue **de dentro para fora (*inside-out*)**, começando pelas re
 1. **Contratos e exceções do núcleo (`nucleo/erros.py`, `nucleo/contratos.py`) — *concluído*:** `GeradorTemplatesError`, `DocumentoError`, `ValidacaoMapeamentoError`, `ConfiguracaoError`, `LLMError`, `EtapaGeracao`, `DadosPlanilha`, `ResultadoGeracao` e os `Protocol`s (`LLMClient`, `RepositorioDocumentos`, `ExtratorMapeamento`, `ValidadorMapeamento`).
 2. **Regras compartilhadas do núcleo (`nucleo/regras_template.py`) — *concluído*:** extração das regras de validação de colunas Jinja, formatação de placeholders, fronteiras de palavra/Unicode `NFD`, substituição textual pura e `validar_caminho_saida` (`tests/unit/test_regras_template.py`).
 3. **Orquestrador de domínio (`nucleo/gerador.py`) — *concluído*:** TDD de `GeradorTemplates` em `tests/unit/gerador/` usando fakes em memória dos três contratos, além da suíte de integração offline completa (`tests/integration/test_gerador_integracao.py`).
-4. **Especialistas do núcleo (`nucleo/validador.py` e `nucleo/prompts.py`) — *concluído*:**
+4. **Especialistas do núcleo (`nucleo/validador.py`, `nucleo/prompts.py` e `nucleo/_validacao_entrada.py`) — *concluído*:**
    - `nucleo/validador.py` — *concluído* (unitários em `tests/unit/validador/` + integração real em `tests/integration/test_validador_documentos.py`);
-   - `nucleo/prompts.py` — *concluído* (`SYSTEM_PROMPT`, `montar_user_prompt` e `ExtratorMapeamentoLLM` com unitários em `tests/unit/test_prompts.py`, integração offline em `tests/integration/test_gerador_integracao.py` e integração real `@pytest.mark.llm` em `tests/integration/test_llm_real.py`).
-5. **Adaptadores de infraestrutura (`infra/config.py`, `infra/openai_client.py`, `infra/documentos.py`) — *concluído*:**
+   - `nucleo/prompts.py` — *concluído* (`SYSTEM_PROMPT`, `montar_user_prompt` e `ExtratorMapeamentoLLM` com unitários em `tests/unit/test_prompts.py`, integração offline em `tests/integration/test_gerador_integracao.py` e integração real `@pytest.mark.llm` em `tests/integration/test_llm_real.py`);
+   - `nucleo/_validacao_entrada.py` — *concluído* (validações compartilhadas de `texto_base` e `colunas`).
+5. **Adaptadores de infraestrutura (`infra/config.py`, `infra/openai_client.py`, `infra/documentos.py` e `infra/_validacao_llm.py`) — *concluído*:**
    - `infra/config.py` — *concluído* (`tests/unit/config/`);
    - `infra/openai_client.py` — *concluído* (`tests/unit/test_openai_client.py` e `tests/integration/test_openai_client_http.py`);
-   - `infra/documentos.py` — *concluído* (`tests/unit/test_documentos.py` e `tests/integration/documentos/`).
+   - `infra/documentos.py` — *concluído* (`tests/unit/test_documentos.py` e `tests/integration/documentos/`);
+   - `infra/_validacao_llm.py` — *concluído* (validações compartilhadas de `base_url`, `api_key` e `reasoning_effort`).
 6. **Composição (`composicao.py`) — *concluído*; camada de entrega (`cli/app.py`, `cli.py`) e E2E em verde — *pendente*:**
    - `composicao.py` — *concluído*: expõe `criar_gerador(...)` como *context manager* conectando `ConfiguracaoLLM`, adaptadores de `infra/` e núcleo (`on_retentativa` no `OpenAILLMClient`, `on_progresso` no `GeradorTemplates`, encerramento com `with`/`close()`), com unitários (`tests/unit/test_composicao.py`) e integração offline (`tests/integration/test_composicao_integracao.py`);
    - `cli/app.py` e `cli.py` — *pendente* (unitários de `argparse`/saída no terminal e execução completa de `pytest`, `pytest -m llm` e `pytest -m e2e`).

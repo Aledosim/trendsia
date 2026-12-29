@@ -69,8 +69,9 @@ Nesta etapa inicial (P0), delimitamos que:
 
 - A ferramenta atua na camada de transformação de texto para placeholders simples. Não resolverá formatações
 visuais altamente complexas que não possam ser ancoradas no template base do Word.
-- A acurácia do template Jinja gerado dependerá da clareza das instruções do usuário sobre as regras de
-negócio desejadas.
+- A acurácia do template Jinja gerado dependerá da clareza e da correspondência entre os dados presentes no
+documento `.docx` de exemplo e os cabeçalhos/amostras da planilha `.xlsx` (instruções em linguagem natural
+para regras de negócio condicionais ficam para iterações futuras).
 - O processamento em lote é restrito a arquivos `.docx` suportados pela biblioteca `python-docx` e planilhas
 `.xlsx`. Conversões nativas para outros formatos (como PDF ou CSV) estão além do escopo inicial deste MVP.
 
