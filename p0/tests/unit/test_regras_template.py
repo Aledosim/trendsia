@@ -106,6 +106,7 @@ class TestFormatacaoEBuscaDeTrechos:
         assert not trecho_existe_no_texto("Banana", "Ana")
         assert not trecho_existe_no_texto("Ca\u0303o fiel.", "Ca\u0303")
         assert not trecho_existe_no_texto("Ca\u0303o fiel.", "Ca")
+        assert not trecho_existe_no_texto("texto", "")
 
     def test_compilar_padrao_mapeamento_prioriza_trecho_mais_longo(self) -> None:
         padrao = compilar_padrao_mapeamento(["Silva", "Maria Silva"])

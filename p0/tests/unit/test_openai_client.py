@@ -149,16 +149,34 @@ class TestValidacaoParametros:
         with pytest.raises(TypeError, match="verify_ssl"):
             OpenAILLMClient(**_PARAMETROS_PADRAO, verify_ssl=verify_ssl)
 
+    @pytest.mark.parametrize("api_key", [None, 123, ["chave"]])
+    def test_rejeita_api_key_tipo_invalido_no_construtor(self, api_key: Any) -> None:
+        params = _PARAMETROS_PADRAO | {"api_key": api_key}
+        with pytest.raises(TypeError, match="api_key"):
+            OpenAILLMClient(**params)
+
     @pytest.mark.parametrize("api_key", ["", "   ", "chave-ação", "chave\nlinha", "chave\r\nlinha"])
     def test_rejeita_api_key_invalida_no_construtor(self, api_key: str) -> None:
         params = _PARAMETROS_PADRAO | {"api_key": api_key}
         with pytest.raises(ValueError, match="api_key"):
             OpenAILLMClient(**params)
 
+    @pytest.mark.parametrize("base_url", [None, 123, ["http://localhost:11434/v1"]])
+    def test_rejeita_base_url_tipo_invalido_no_construtor(self, base_url: Any) -> None:
+        params = _PARAMETROS_PADRAO | {"base_url": base_url}
+        with pytest.raises(TypeError, match="base_url"):
+            OpenAILLMClient(**params)
+
     @pytest.mark.parametrize("base_url", ["", "   ", "not-a-url", "ftp://host/v1", "http://[::1"])
     def test_rejeita_base_url_invalida_no_construtor(self, base_url: str) -> None:
         params = _PARAMETROS_PADRAO | {"base_url": base_url}
         with pytest.raises(ValueError, match="base_url"):
+            OpenAILLMClient(**params)
+
+    @pytest.mark.parametrize("model", [None, 123, ["qwen3.5:9b-q4_K_M"]])
+    def test_rejeita_model_tipo_invalido_no_construtor(self, model: Any) -> None:
+        params = _PARAMETROS_PADRAO | {"model": model}
+        with pytest.raises(TypeError, match="model"):
             OpenAILLMClient(**params)
 
     @pytest.mark.parametrize("model", ["", "   "])

@@ -122,6 +122,13 @@ class TestErrosEstruturaisJSON:
         with pytest.raises(ValidacaoMapeamentoError):
             validador.validar(resposta_ambigua, _TEXTO_PADRAO, _COLUNAS_PADRAO)
 
+    def test_rejeita_cerca_markdown_vazia_seguida_de_cerca_extra(
+        self,
+        validador: ValidadorMapeamentoJSON,
+    ) -> None:
+        with pytest.raises(ValidacaoMapeamentoError):
+            validador.validar("```json\n```\n```", _TEXTO_PADRAO, _COLUNAS_PADRAO)
+
     @pytest.mark.parametrize(
         "json_invalido",
         [
