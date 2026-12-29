@@ -2,7 +2,8 @@
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from types import TracebackType
+from typing import Any, Self
 
 import pytest
 from pytest_mock import MockerFixture
@@ -36,7 +37,7 @@ class _GerenciadorGeradorFake:
             ResultadoGeracao,
         ]
         | None = None,
-        erro_ao_entrar: Exception | None = None,
+        erro_ao_entrar: BaseException | None = None,
         erro_ao_gerar: BaseException | None = None,
     ) -> None:
         self._on_progresso = on_progresso
@@ -48,15 +49,19 @@ class _GerenciadorGeradorFake:
         self.saiu = False
         self.chamadas_gerar: list[tuple[Path, Path, Path]] = []
 
-    def __enter__(self) -> "_GerenciadorGeradorFake":
+    def __enter__(self) -> Self:
         self.entrou = True
         if self._erro_ao_entrar is not None:
             raise self._erro_ao_entrar
         return self
 
-    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
         self.saiu = True
-        return None
 
     def gerar(
         self,
