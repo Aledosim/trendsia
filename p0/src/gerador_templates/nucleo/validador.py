@@ -137,9 +137,7 @@ def _extrair_bloco_markdown(texto: str) -> str:
     if "```" in texto_limpo[fechamento + 3 :] and not _eh_bloco_json_valido(
         texto_limpo[inicio + 3 : fechamento]
     ):
-        ultimo_fechamento = texto_limpo.rfind("```")
-        if ultimo_fechamento > fechamento:
-            fechamento = ultimo_fechamento
+        fechamento = texto_limpo.rfind("```")
 
     _validar_restante_pos_cerca(texto_limpo[fechamento + 3 :])
     linguagem, conteudo = _separar_linguagem_e_conteudo(
