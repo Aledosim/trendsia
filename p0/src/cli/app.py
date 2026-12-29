@@ -10,10 +10,16 @@ from gerador_templates.nucleo.contratos import EtapaGeracao
 from gerador_templates.nucleo.erros import GeradorTemplatesError
 
 
+_PREFIXOS_ETAPA: dict[EtapaGeracao, str] = {
+    EtapaGeracao.EXTRACAO_MAPEAMENTO: "[...]",
+    EtapaGeracao.RETENTATIVA_VALIDACAO: "[Aviso]",
+}
+
+
 def criar_parser() -> argparse.ArgumentParser:
     """Constrói o parser de argumentos da CLI."""
     parser = argparse.ArgumentParser(
-        prog="gerador-templates",
+        prog="cli.py",
         description=(
             "Gera um template Jinja (.docx) a partir de um documento Word base "
             "e uma planilha Excel (.xlsx)."
@@ -50,7 +56,7 @@ def criar_parser() -> argparse.ArgumentParser:
 
 
 def _exibir_progresso(etapa: EtapaGeracao, mensagem: str) -> None:
-    prefixo = "[Aviso]" if etapa is EtapaGeracao.RETENTATIVA_VALIDACAO else "[OK]"
+    prefixo = _PREFIXOS_ETAPA.get(etapa, "[OK]")
     print(f"{prefixo} {mensagem}", flush=True)
 
 

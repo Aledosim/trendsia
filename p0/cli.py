@@ -3,9 +3,9 @@
 from pathlib import Path
 import sys
 
-_SRC_DIR = Path(__file__).resolve().parent / "src"
-if str(_SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(_SRC_DIR))
+_SRC_DIR = str(Path(__file__).resolve().parent / "src")
+if not sys.path or sys.path[0] != _SRC_DIR:
+    sys.path.insert(0, _SRC_DIR)
 
 from cli.app import main  # noqa: E402
 
