@@ -16,6 +16,7 @@ from tests.helpers import (
 from tests.integration.conftest import ServidorMockLLM
 
 _CHAVES_AMBIENTE_REMOVIDAS = (
+    "PYTHONPATH",
     "LLM_API_KEY",
     "LLM_BASE_URL",
     "LLM_PROXY_PORT",
