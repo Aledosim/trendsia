@@ -37,11 +37,13 @@ class _GerenciadorGeradorFake:
         ]
         | None = None,
         erro_ao_entrar: Exception | None = None,
+        erro_ao_gerar: BaseException | None = None,
     ) -> None:
         self._on_progresso = on_progresso
         self._on_retentativa = on_retentativa
         self._ao_gerar = ao_gerar
         self._erro_ao_entrar = erro_ao_entrar
+        self._erro_ao_gerar = erro_ao_gerar
         self.entrou = False
         self.saiu = False
         self.chamadas_gerar: list[tuple[Path, Path, Path]] = []
@@ -63,6 +65,8 @@ class _GerenciadorGeradorFake:
         docx_saida: Path,
     ) -> ResultadoGeracao:
         self.chamadas_gerar.append((docx_entrada, xlsx_entrada, docx_saida))
+        if self._erro_ao_gerar is not None:
+            raise self._erro_ao_gerar
         if self._ao_gerar is not None:
             return self._ao_gerar(
                 docx_entrada,
@@ -295,26 +299,16 @@ class TestExecucaoMain:
 
 
 class TestTratamentoErrosCLI:
-    @pytest.mark.parametrize(
-        ("classe_erro", "mensagem"),
-        [
-            (ConfiguracaoError, "Variável LLM_API_KEY não definida."),
-            (DocumentoError, "Arquivo .docx não encontrado."),
-            (LLMError, "Falha de autenticação no provedor."),
-            (ValidacaoMapeamentoError, "Coluna 'Inexistente' não existe na planilha."),
-        ],
-    )
-    def test_retorna_codigo_1_e_mensagem_amigavel_para_erros_de_dominio(
+    def test_retorna_codigo_1_para_configuracao_error_ao_criar_gerador(
         self,
         mocker: MockerFixture,
         capsys: pytest.CaptureFixture[str],
-        classe_erro: type[Exception],
-        mensagem: str,
     ) -> None:
+        mensagem = "Variável LLM_API_KEY não definida."
         mocker.patch(
             "cli.app.criar_gerador",
             side_effect=lambda **kwargs: _GerenciadorGeradorFake(
-                erro_ao_entrar=classe_erro(mensagem)
+                erro_ao_entrar=ConfiguracaoError(mensagem)
             ),
         )
 
@@ -326,21 +320,61 @@ class TestTratamentoErrosCLI:
         assert mensagem in captura.err
         assert "Traceback" not in captura.err
 
-    def test_retorna_codigo_130_quando_interrompido_pelo_usuario(
+    @pytest.mark.parametrize(
+        ("classe_erro", "mensagem"),
+        [
+            (DocumentoError, "Arquivo .docx não encontrado."),
+            (LLMError, "Falha de autenticação no provedor."),
+            (ValidacaoMapeamentoError, "Coluna 'Inexistente' não existe na planilha."),
+        ],
+    )
+    def test_retorna_codigo_1_e_fecha_contexto_quando_gerar_falha(
+        self,
+        mocker: MockerFixture,
+        capsys: pytest.CaptureFixture[str],
+        classe_erro: type[Exception],
+        mensagem: str,
+    ) -> None:
+        instancias: list[_GerenciadorGeradorFake] = []
+
+        def _fabricar(**kwargs: Any) -> _GerenciadorGeradorFake:
+            fake = _GerenciadorGeradorFake(erro_ao_gerar=classe_erro(mensagem))
+            instancias.append(fake)
+            return fake
+
+        mocker.patch("cli.app.criar_gerador", side_effect=_fabricar)
+
+        codigo = main(["gerar-template", "a.docx", "b.xlsx", "--saida", "c.docx"])
+
+        assert codigo == 1
+        assert len(instancias) == 1
+        assert instancias[0].entrou is True
+        assert instancias[0].saiu is True
+        captura = capsys.readouterr()
+        assert captura.out == ""
+        assert mensagem in captura.err
+        assert "Traceback" not in captura.err
+
+    def test_retorna_codigo_130_e_fecha_contexto_quando_interrompido_em_gerar(
         self,
         mocker: MockerFixture,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        mocker.patch(
-            "cli.app.criar_gerador",
-            side_effect=lambda **kwargs: _GerenciadorGeradorFake(
-                erro_ao_entrar=KeyboardInterrupt()
-            ),
-        )
+        instancias: list[_GerenciadorGeradorFake] = []
+
+        def _fabricar(**kwargs: Any) -> _GerenciadorGeradorFake:
+            fake = _GerenciadorGeradorFake(erro_ao_gerar=KeyboardInterrupt())
+            instancias.append(fake)
+            return fake
+
+        mocker.patch("cli.app.criar_gerador", side_effect=_fabricar)
 
         codigo = main(["gerar-template", "a.docx", "b.xlsx", "--saida", "c.docx"])
 
         assert codigo == 130
+        assert len(instancias) == 1
+        assert instancias[0].entrou is True
+        assert instancias[0].saiu is True
         captura = capsys.readouterr()
         assert "cancelad" in captura.err.lower() or "interrompid" in captura.err.lower()
         assert "Traceback" not in captura.err
