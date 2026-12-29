@@ -12,6 +12,7 @@ _VARIAVEIS_LLM = (
     "LLM_MODEL",
     "LLM_TIMEOUT",
     "LLM_VERIFY_SSL",
+    "LLM_REASONING_EFFORT",
 )
 
 
