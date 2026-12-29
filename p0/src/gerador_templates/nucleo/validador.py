@@ -4,6 +4,10 @@ import json
 import re
 import unicodedata
 
+from gerador_templates.nucleo._validacao_entrada import (
+    validar_colunas_entrada,
+    validar_texto_base,
+)
 from gerador_templates.nucleo.erros import ValidacaoMapeamentoError
 from gerador_templates.nucleo.regras_template import (
     compilar_padrao_mapeamento,
@@ -11,21 +15,6 @@ from gerador_templates.nucleo.regras_template import (
 )
 
 _REGEX_TAG_THINK = re.compile(r"</?think>", flags=re.IGNORECASE)
-
-
-def _validar_colunas_entrada(colunas: object) -> None:
-    """Garante que `colunas` é uma tupla não vazia de nomes válidos sem espaços nas bordas."""
-    if not isinstance(colunas, tuple):
-        raise TypeError("colunas deve ser uma tupla de strings.")
-    if not colunas:
-        raise ValueError("colunas não pode ser vazia.")
-    for coluna in colunas:
-        if not isinstance(coluna, str):
-            raise TypeError("Todos os elementos de colunas devem ser strings.")
-        if not coluna or coluna != coluna.strip():
-            raise ValueError(
-                "colunas não pode conter nomes vazios ou com espaços nas extremidades."
-            )
 
 
 def _validar_argumentos(
@@ -36,11 +25,8 @@ def _validar_argumentos(
     """Valida as pré-condições dos argumentos recebidos por `validar` (fail-fast)."""
     if not isinstance(resposta_bruta, str):
         raise TypeError("resposta_bruta deve ser uma string.")
-    if not isinstance(texto_base, str):
-        raise TypeError("texto_base deve ser uma string.")
-    if not texto_base.strip():
-        raise ValueError("texto_base não pode ser vazio.")
-    _validar_colunas_entrada(colunas)
+    validar_texto_base(texto_base)
+    validar_colunas_entrada(colunas)
 
 
 def _remover_bloco_raciocinio(resposta: str) -> str:

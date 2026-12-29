@@ -5,6 +5,10 @@ from datetime import date, datetime, time
 import json
 import math
 
+from gerador_templates.nucleo._validacao_entrada import (
+    validar_colunas_entrada,
+    validar_texto_base,
+)
 from gerador_templates.nucleo.contratos import DadosPlanilha, LLMClient
 
 SYSTEM_PROMPT = """Mapeie os valores variáveis de <documento_base> para as colunas de <colunas_planilha>, usando <amostras_planilha> apenas como referência de tipo e formato. Seja direto, não escreva explicações nem raciocínio longo.
@@ -27,35 +31,6 @@ Confirmamos o pagamento de R$ 250,00 realizado por Carla Mendes.
 </amostras_planilha>
 Resposta:
 {"Carla Mendes": "Pagador", "R$ 250,00": "Valor"}"""
-
-
-def _validar_texto_base(texto_base: object) -> str:
-    """Valida que `texto_base` é uma string não vazia."""
-    if not isinstance(texto_base, str):
-        raise TypeError("texto_base deve ser uma string.")
-    if not texto_base.strip():
-        raise ValueError("texto_base não pode ser vazio.")
-    return texto_base
-
-
-def _validar_colunas(colunas: object) -> tuple[str, ...]:
-    """Valida que `colunas` é uma tupla não vazia de nomes únicos sem espaços nas bordas."""
-    if not isinstance(colunas, tuple):
-        raise TypeError("colunas deve ser uma tupla de strings.")
-    if not colunas:
-        raise ValueError("colunas não pode ser vazia.")
-    vistas: set[str] = set()
-    for coluna in colunas:
-        if not isinstance(coluna, str):
-            raise TypeError("Todos os elementos de colunas devem ser strings.")
-        if not coluna or coluna != coluna.strip():
-            raise ValueError(
-                "colunas não pode conter nomes vazios ou com espaços nas extremidades."
-            )
-        if coluna in vistas:
-            raise ValueError(f"colunas não pode conter nomes duplicados: '{coluna}'.")
-        vistas.add(coluna)
-    return colunas
 
 
 def _validar_amostras(amostras: object) -> tuple[Mapping[str, object], ...]:
@@ -99,10 +74,10 @@ def montar_user_prompt(
     erro_anterior: str | None = None,
 ) -> str:
     """Constrói o prompt de usuário com o documento base, colunas e amostras da planilha."""
-    texto_validado = _validar_texto_base(texto_base)
+    texto_validado = validar_texto_base(texto_base)
     if not isinstance(dados_planilha, DadosPlanilha):
         raise TypeError("dados_planilha deve ser uma instância de DadosPlanilha.")
-    colunas = _validar_colunas(dados_planilha.colunas)
+    colunas = validar_colunas_entrada(dados_planilha.colunas, exigir_unicas=True)
     amostras = _validar_amostras(dados_planilha.amostras)
     erro_validado = _validar_erro_anterior(erro_anterior)
 
