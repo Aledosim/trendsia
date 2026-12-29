@@ -57,76 +57,66 @@ class _FakeOpenAIClient:
         self.close()
 
 
+@pytest.fixture
+def clientes_fake(mocker: MockerFixture) -> list[_FakeOpenAIClient]:
+    """Substitui OpenAILLMClient em composicao.py por _FakeOpenAIClient e coleta instâncias."""
+    criados: list[_FakeOpenAIClient] = []
+
+    def _fabricar(
+        base_url: str,
+        api_key: str,
+        model: str,
+        **kwargs: Any,
+    ) -> _FakeOpenAIClient:
+        cliente = _FakeOpenAIClient(
+            base_url=base_url,
+            api_key=api_key,
+            model=model,
+            **kwargs,
+        )
+        criados.append(cliente)
+        return cliente
+
+    mocker.patch("gerador_templates.composicao.OpenAILLMClient", side_effect=_fabricar)
+    return criados
+
+
 class TestResolucaoConfiguracao:
     def test_carrega_configuracao_quando_config_for_none(
         self,
         mocker: MockerFixture,
+        clientes_fake: list[_FakeOpenAIClient],
     ) -> None:
         config_carregada = _criar_config_padrao()
         mock_carregar = mocker.patch(
             "gerador_templates.composicao.carregar_configuracao_llm",
             return_value=config_carregada,
         )
-        clientes_criados: list[_FakeOpenAIClient] = []
-
-        def _fabricar_cliente(
-            base_url: str,
-            api_key: str,
-            model: str,
-            **kwargs: Any,
-        ) -> _FakeOpenAIClient:
-            cliente = _FakeOpenAIClient(
-                base_url=base_url,
-                api_key=api_key,
-                model=model,
-                **kwargs,
-            )
-            clientes_criados.append(cliente)
-            return cliente
-
-        mocker.patch("gerador_templates.composicao.OpenAILLMClient", side_effect=_fabricar_cliente)
 
         with criar_gerador() as gerador:
             assert isinstance(gerador, GeradorTemplates)
 
         mock_carregar.assert_called_once_with()
-        assert len(clientes_criados) == 1
-        assert clientes_criados[0].kwargs["base_url"] == config_carregada.base_url
-        assert clientes_criados[0].kwargs["api_key"] == config_carregada.api_key
-        assert clientes_criados[0].kwargs["model"] == config_carregada.model
+        assert len(clientes_fake) == 1
+        assert clientes_fake[0].kwargs["base_url"] == config_carregada.base_url
+        assert clientes_fake[0].kwargs["api_key"] == config_carregada.api_key
+        assert clientes_fake[0].kwargs["model"] == config_carregada.model
 
     def test_usa_config_informada_sem_consultar_carregar_configuracao(
         self,
         mocker: MockerFixture,
+        clientes_fake: list[_FakeOpenAIClient],
     ) -> None:
         config = _criar_config_padrao(model="modelo-custom", reasoning_effort=None)
         mock_carregar = mocker.patch("gerador_templates.composicao.carregar_configuracao_llm")
-        clientes_criados: list[_FakeOpenAIClient] = []
-
-        def _fabricar_cliente(
-            base_url: str,
-            api_key: str,
-            model: str,
-            **kwargs: Any,
-        ) -> _FakeOpenAIClient:
-            cliente = _FakeOpenAIClient(
-                base_url=base_url,
-                api_key=api_key,
-                model=model,
-                **kwargs,
-            )
-            clientes_criados.append(cliente)
-            return cliente
-
-        mocker.patch("gerador_templates.composicao.OpenAILLMClient", side_effect=_fabricar_cliente)
 
         with criar_gerador(config) as gerador:
             assert isinstance(gerador, GeradorTemplates)
 
         mock_carregar.assert_not_called()
-        assert len(clientes_criados) == 1
-        assert clientes_criados[0].kwargs["model"] == "modelo-custom"
-        assert clientes_criados[0].kwargs["reasoning_effort"] is None
+        assert len(clientes_fake) == 1
+        assert clientes_fake[0].kwargs["model"] == "modelo-custom"
+        assert clientes_fake[0].kwargs["reasoning_effort"] is None
 
     def test_propaga_configuracao_error_sem_instanciar_cliente_http(
         self,
@@ -160,9 +150,24 @@ class TestResolucaoConfiguracao:
 
 
 class TestWiringECallbacks:
+    def test_aplica_valores_padrao_quando_parametros_opcionais_omitidos(
+        self,
+        clientes_fake: list[_FakeOpenAIClient],
+    ) -> None:
+        config = _criar_config_padrao()
+
+        with criar_gerador(config) as gerador:
+            assert gerador.max_tentativas == 3
+            assert gerador.on_progresso is None
+            assert gerador._documentos.max_amostras == 5  # type: ignore[attr-defined]
+
+        assert len(clientes_fake) == 1
+        assert clientes_fake[0].kwargs["max_tentativas"] == 3
+        assert clientes_fake[0].kwargs["on_retentativa"] is None
+
     def test_conecta_todos_os_componentes_e_callbacks_nos_alvos_corretos(
         self,
-        mocker: MockerFixture,
+        clientes_fake: list[_FakeOpenAIClient],
     ) -> None:
         config = _criar_config_padrao(
             base_url="https://llm.exemplo/v1",
@@ -172,33 +177,12 @@ class TestWiringECallbacks:
             verify_ssl=True,
             reasoning_effort="medium",
         )
-        chamadas_progresso: list[tuple[EtapaGeracao, str]] = []
-        chamadas_retentativa: list[tuple[int, int, str]] = []
 
         def on_progresso(etapa: EtapaGeracao, mensagem: str) -> None:
-            chamadas_progresso.append((etapa, mensagem))
+            pass
 
         def on_retentativa(tentativa: int, maximo: int, motivo: str) -> None:
-            chamadas_retentativa.append((tentativa, maximo, motivo))
-
-        clientes_criados: list[_FakeOpenAIClient] = []
-
-        def _fabricar_cliente(
-            base_url: str,
-            api_key: str,
-            model: str,
-            **kwargs: Any,
-        ) -> _FakeOpenAIClient:
-            cliente = _FakeOpenAIClient(
-                base_url=base_url,
-                api_key=api_key,
-                model=model,
-                **kwargs,
-            )
-            clientes_criados.append(cliente)
-            return cliente
-
-        mocker.patch("gerador_templates.composicao.OpenAILLMClient", side_effect=_fabricar_cliente)
+            pass
 
         with criar_gerador(
             config,
@@ -212,10 +196,10 @@ class TestWiringECallbacks:
             assert gerador.max_tentativas == 4
             assert gerador.on_progresso is on_progresso
             assert gerador._documentos.max_amostras == 8  # type: ignore[attr-defined]
-            assert gerador._extrator._llm_client is clientes_criados[0]  # type: ignore[attr-defined]
+            assert gerador._extrator._llm_client is clientes_fake[0]  # type: ignore[attr-defined]
 
-        assert len(clientes_criados) == 1
-        kwargs_cliente = clientes_criados[0].kwargs
+        assert len(clientes_fake) == 1
+        kwargs_cliente = clientes_fake[0].kwargs
         assert kwargs_cliente["base_url"] == "https://llm.exemplo/v1"
         assert kwargs_cliente["api_key"] == "sk-segredo"
         assert kwargs_cliente["model"] == "qwen3.5:9b-q4_K_M"
@@ -230,99 +214,55 @@ class TestWiringECallbacks:
 class TestCicloDeVidaEValidacoes:
     def test_fecha_cliente_ao_sair_normalmente_do_context_manager(
         self,
-        mocker: MockerFixture,
+        clientes_fake: list[_FakeOpenAIClient],
     ) -> None:
         config = _criar_config_padrao()
-        clientes_criados: list[_FakeOpenAIClient] = []
-
-        def _fabricar_cliente(
-            base_url: str,
-            api_key: str,
-            model: str,
-            **kwargs: Any,
-        ) -> _FakeOpenAIClient:
-            cliente = _FakeOpenAIClient(
-                base_url=base_url,
-                api_key=api_key,
-                model=model,
-                **kwargs,
-            )
-            clientes_criados.append(cliente)
-            return cliente
-
-        mocker.patch("gerador_templates.composicao.OpenAILLMClient", side_effect=_fabricar_cliente)
 
         with criar_gerador(config):
-            assert clientes_criados[0].entrou is True
-            assert clientes_criados[0].fechado is False
+            assert clientes_fake[0].entrou is True
+            assert clientes_fake[0].fechado is False
 
-        assert clientes_criados[0].saiu is True
-        assert clientes_criados[0].fechado is True
-        assert clientes_criados[0].excecao_no_exit is None
+        assert clientes_fake[0].saiu is True
+        assert clientes_fake[0].fechado is True
+        assert clientes_fake[0].excecao_no_exit is None
 
     def test_fecha_cliente_mesmo_quando_bloco_with_levanta_excecao(
         self,
-        mocker: MockerFixture,
+        clientes_fake: list[_FakeOpenAIClient],
     ) -> None:
         config = _criar_config_padrao()
-        clientes_criados: list[_FakeOpenAIClient] = []
-
-        def _fabricar_cliente(
-            base_url: str,
-            api_key: str,
-            model: str,
-            **kwargs: Any,
-        ) -> _FakeOpenAIClient:
-            cliente = _FakeOpenAIClient(
-                base_url=base_url,
-                api_key=api_key,
-                model=model,
-                **kwargs,
-            )
-            clientes_criados.append(cliente)
-            return cliente
-
-        mocker.patch("gerador_templates.composicao.OpenAILLMClient", side_effect=_fabricar_cliente)
 
         with pytest.raises(RuntimeError, match="falha simulada"):
             with criar_gerador(config):
                 raise RuntimeError("falha simulada")
 
-        assert clientes_criados[0].saiu is True
-        assert clientes_criados[0].fechado is True
-        assert clientes_criados[0].excecao_no_exit is RuntimeError
+        assert clientes_fake[0].saiu is True
+        assert clientes_fake[0].fechado is True
+        assert clientes_fake[0].excecao_no_exit is RuntimeError
 
+    @pytest.mark.parametrize(
+        ("kwargs_invalidos", "tipo_erro", "padrao"),
+        [
+            ({"max_tentativas_validacao": 0}, ValueError, "max_tentativas"),
+            ({"on_progresso": 123}, TypeError, "on_progresso"),
+        ],
+    )
     def test_fecha_cliente_se_construcao_do_gerador_falhar(
         self,
-        mocker: MockerFixture,
+        clientes_fake: list[_FakeOpenAIClient],
+        kwargs_invalidos: dict[str, Any],
+        tipo_erro: type[Exception],
+        padrao: str,
     ) -> None:
         config = _criar_config_padrao()
-        clientes_criados: list[_FakeOpenAIClient] = []
 
-        def _fabricar_cliente(
-            base_url: str,
-            api_key: str,
-            model: str,
-            **kwargs: Any,
-        ) -> _FakeOpenAIClient:
-            cliente = _FakeOpenAIClient(
-                base_url=base_url,
-                api_key=api_key,
-                model=model,
-                **kwargs,
-            )
-            clientes_criados.append(cliente)
-            return cliente
-
-        mocker.patch("gerador_templates.composicao.OpenAILLMClient", side_effect=_fabricar_cliente)
-
-        with pytest.raises(ValueError, match="max_tentativas"):
-            with criar_gerador(config, max_tentativas_validacao=0):
+        with pytest.raises(tipo_erro, match=padrao):
+            with criar_gerador(config, **kwargs_invalidos):
                 pass
 
-        assert len(clientes_criados) == 1
-        assert clientes_criados[0].saiu is True
-        assert clientes_criados[0].fechado is True
+        assert len(clientes_fake) == 1
+        assert clientes_fake[0].saiu is True
+        assert clientes_fake[0].fechado is True
 
     @pytest.mark.parametrize("max_amostras", [0, -1, True])
     def test_rejeita_max_amostras_invalido_antes_de_abrir_cliente_http(

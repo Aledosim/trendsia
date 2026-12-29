@@ -1,10 +1,7 @@
 """Testes de integração offline do Composition Root (composicao.py) com HTTP mockado."""
 
-from collections.abc import Iterator
 import json
 from pathlib import Path
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 import pytest
@@ -21,95 +18,25 @@ from tests.helpers import (
     ler_paragrafos_docx,
     renderizar_docxtpl,
 )
+from tests.integration.conftest import ServidorMockLLM
 
 
-class _ServidorHTTPDaemon(ThreadingHTTPServer):
-    daemon_threads = True
-
-
-class _ServidorMockCompositor:
-    """Servidor HTTP local mínimo para exercitar OpenAILLMClient via composicao.py."""
-
-    def __init__(self) -> None:
-        self.base_url = ""
-        self._lock = threading.Lock()
-        self._respostas: list[tuple[int, dict[str, Any]]] = []
-        self.requisicoes: list[dict[str, Any]] = []
-
-    def enfileirar_sucesso(self, conteudo: str) -> None:
-        payload = {
-            "id": "chatcmpl-comp",
-            "object": "chat.completion",
-            "created": 1700000000,
-            "model": "qwen3.5:9b-q4_K_M",
-            "choices": [
-                {
-                    "index": 0,
-                    "message": {"role": "assistant", "content": conteudo},
-                    "finish_reason": "stop",
-                }
-            ],
-        }
-        with self._lock:
-            self._respostas.append((200, payload))
-
-    def enfileirar_erro(self, status: int, mensagem: str) -> None:
-        payload = {"error": {"message": mensagem, "type": "server_error"}}
-        with self._lock:
-            self._respostas.append((status, payload))
-
-    def proxima_resposta(self) -> tuple[int, bytes]:
-        with self._lock:
-            status, payload = self._respostas.pop(0)
-        return status, json.dumps(payload).encode("utf-8")
-
-
-@pytest.fixture(autouse=True)
-def ambiente_sem_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
-    for variavel in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
-        monkeypatch.delenv(variavel, raising=False)
-        monkeypatch.delenv(variavel.lower(), raising=False)
-
-
-@pytest.fixture
-def servidor_http() -> Iterator[_ServidorMockCompositor]:
-    estado = _ServidorMockCompositor()
-
-    class Handler(BaseHTTPRequestHandler):
-        def do_POST(self) -> None:  # noqa: N802
-            tamanho = int(self.headers.get("Content-Length", "0"))
-            raw_body = self.rfile.read(tamanho).decode("utf-8") if tamanho else "{}"
-            with estado._lock:
-                estado.requisicoes.append(json.loads(raw_body))
-            status, corpo = estado.proxima_resposta()
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(corpo)))
-            self.end_headers()
-            self.wfile.write(corpo)
-
-        def log_message(self, format: str, *args: object) -> None:
-            return
-
-    servidor = _ServidorHTTPDaemon(("127.0.0.1", 0), Handler)
-    porta = servidor.server_address[1]
-    estado.base_url = f"http://127.0.0.1:{porta}/v1"
-
-    thread = threading.Thread(target=servidor.serve_forever, daemon=True)
-    thread.start()
-    try:
-        yield estado
-    finally:
-        servidor.shutdown()
-        servidor.server_close()
-        thread.join(timeout=2)
+def _criar_config_servidor(base_url: str, **sobrescritas: Any) -> ConfiguracaoLLM:
+    dados: dict[str, Any] = {
+        "base_url": base_url,
+        "api_key": "sk-teste",
+        "model": "qwen3.5:9b-q4_K_M",
+        "timeout": 5.0,
+    }
+    dados.update(sobrescritas)
+    return ConfiguracaoLLM(**dados)
 
 
 class TestComposicaoIntegracao:
     def test_executa_fluxo_completo_e_renderiza_com_docxtpl(
         self,
         tmp_path: Path,
-        servidor_http: _ServidorMockCompositor,
+        servidor_http: ServidorMockLLM,
     ) -> None:
         docx_entrada = criar_docx(
             tmp_path / "recibo_base.docx",
@@ -135,11 +62,8 @@ class TestComposicaoIntegracao:
             )
         )
 
-        config = ConfiguracaoLLM(
-            base_url=servidor_http.base_url,
-            api_key="sk-teste",
-            model="qwen3.5:9b-q4_K_M",
-            timeout=5.0,
+        config = _criar_config_servidor(
+            servidor_http.base_url,
             verify_ssl=True,
             reasoning_effort="low",
         )
@@ -166,7 +90,7 @@ class TestComposicaoIntegracao:
         assert ler_paragrafos_docx(docx_saida) == [
             "Recebemos de {{ Pagador }} a quantia de {{ Quantia }} reais referente a {{ Servico }}."
         ]
-        assert servidor_http.requisicoes[0]["reasoning_effort"] == "low"
+        assert servidor_http.requisicoes[0].body["reasoning_effort"] == "low"
 
         doc_renderizado = renderizar_docxtpl(
             docx_saida,
@@ -180,7 +104,7 @@ class TestComposicaoIntegracao:
     def test_aciona_retentativa_http_e_retentativa_de_validacao_nos_callbacks_distintos(
         self,
         tmp_path: Path,
-        servidor_http: _ServidorMockCompositor,
+        servidor_http: ServidorMockLLM,
         mocker: MockerFixture,
     ) -> None:
         mocker.patch("gerador_templates.infra.openai_client.time.sleep")
@@ -203,12 +127,7 @@ class TestComposicaoIntegracao:
         servidor_http.enfileirar_sucesso('{"Carlos Souza": "ColunaInexistente"}')
         servidor_http.enfileirar_sucesso('{"Carlos Souza": "Aluno", "9": "Nota"}')
 
-        config = ConfiguracaoLLM(
-            base_url=servidor_http.base_url,
-            api_key="sk-teste",
-            model="qwen3.5:9b-q4_K_M",
-            timeout=5.0,
-        )
+        config = _criar_config_servidor(servidor_http.base_url)
         etapas: list[EtapaGeracao] = []
         retentativas_http: list[tuple[int, int, str]] = []
 
@@ -231,16 +150,10 @@ class TestComposicaoIntegracao:
     def test_fecha_cliente_http_ao_encerrar_with_mesmo_com_erro_de_documento(
         self,
         tmp_path: Path,
-        servidor_http: _ServidorMockCompositor,
         mocker: MockerFixture,
     ) -> None:
         spy_close = mocker.spy(OpenAILLMClient, "close")
-        config = ConfiguracaoLLM(
-            base_url=servidor_http.base_url,
-            api_key="sk-teste",
-            model="qwen3.5:9b-q4_K_M",
-            timeout=5.0,
-        )
+        config = _criar_config_servidor("http://127.0.0.1:1/v1")
 
         with pytest.raises(DocumentoError):
             with criar_gerador(config) as gerador:
