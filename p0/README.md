@@ -227,7 +227,8 @@ A execução padrão do `pytest` (configurada em `pytest.ini`) desabilita os mar
 `e2e` e ativa `--random-order` para detectar dependências ocultas de ordem entre testes. A suíte
 offline cobre regras compartilhadas de template, montagem de prompts (`ExtratorMapeamentoLLM`),
 orquestração (`GeradorTemplates`), validador estrito de JSON (`ValidadorMapeamentoJSON`), leitura de
-`.env`, cliente HTTP mockado e manipulação de arquivos `.docx`/`.xlsx` com renderização via `docxtpl`.
+`.env`, cliente HTTP mockado, manipulação de arquivos `.docx`/`.xlsx` com renderização via `docxtpl`
+e composição da aplicação (`criar_gerador`).
 
 *(O teste ponta a ponta `pytest -m e2e` da CLI será habilitado à medida que o módulo de CLI for concluído.)*
 

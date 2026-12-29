@@ -20,6 +20,7 @@ from gerador_templates.nucleo.validador import ValidadorMapeamentoJSON
 
 
 def _resolver_configuracao(config: ConfiguracaoLLM | None) -> ConfiguracaoLLM:
+    """Retorna a configuração validada ou carrega do `.env`/ambiente quando `None`."""
     if config is None:
         return carregar_configuracao_llm()
     if not isinstance(config, ConfiguracaoLLM):
@@ -37,7 +38,12 @@ def criar_gerador(
     max_tentativas_llm: int = MAX_TENTATIVAS_LLM_PADRAO,
     max_amostras: int = MAX_AMOSTRAS_PADRAO,
 ) -> Iterator[GeradorTemplates]:
-    """Instancia e conecta os componentes da aplicação, garantindo fechamento do cliente HTTP."""
+    """Instancia e conecta os componentes da aplicação, garantindo fechamento do cliente HTTP.
+
+    Quando `config` é `None`, carrega a configuração via `carregar_configuracao_llm()`.
+    Conecta `on_retentativa` ao `OpenAILLMClient`, `on_progresso` ao `GeradorTemplates`
+    e encerra o pool HTTP automaticamente ao sair do bloco `with`.
+    """
     config_resolvida = _resolver_configuracao(config)
     documentos = RepositorioDocumentosLocal(max_amostras=max_amostras)
     validador = ValidadorMapeamentoJSON()
