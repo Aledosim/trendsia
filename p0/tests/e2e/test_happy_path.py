@@ -1,6 +1,7 @@
-from pathlib import Path
+import os
 import subprocess
 import sys
+from pathlib import Path
 
 import openpyxl
 import pytest
@@ -67,11 +68,16 @@ def test_happy_path(
         str(docx_saida),
     ]
 
+    env = os.environ.copy()
+    env.setdefault("LLM_REASONING_EFFORT", "none")
+
     resultado = subprocess.run(
         comando,
         cwd=PROJECT_DIR,
+        env=env,
         capture_output=True,
         text=True,
+        check=False,
         timeout=600,
     )
 

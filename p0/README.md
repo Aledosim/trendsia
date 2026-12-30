@@ -178,11 +178,13 @@ cp .env.example .env
 #### Exemplo 1 — Uso com a LLM Institucional (`llm-proxy`)
 
 Com os valores padrão voltados ao ambiente institucional, basta informar a chave gerada pelo
-`./llm-proxy/build.sh` e a porta pública do container:
+`./llm-proxy/build.sh` e a porta pública do container (com `LLM_REASONING_EFFORT=none` para evitar
+que o modelo `qwen3.5:9b-q4_K_M` gaste o orçamento de tokens em blocos `<think>`):
 
 ```dotenv
 LLM_API_KEY=sk-proxy-sua-chave-gerada
 LLM_PROXY_PORT=31245
+LLM_REASONING_EFFORT=none
 ```
 
 #### Exemplo 2 — Uso com LLM local (Ollama) ou outro provedor OpenAI-compatível
