@@ -1,14 +1,13 @@
 """Interface de linha de comando para geração de templates Jinja (.docx)."""
 
 import argparse
+import sys
 from collections.abc import Sequence
 from pathlib import Path
-import sys
 
 from gerador_templates.composicao import criar_gerador
 from gerador_templates.nucleo.contratos import EtapaGeracao
 from gerador_templates.nucleo.erros import GeradorTemplatesError
-
 
 _PREFIXOS_ETAPA: dict[EtapaGeracao, str] = {
     EtapaGeracao.EXTRACAO_MAPEAMENTO: "[...]",

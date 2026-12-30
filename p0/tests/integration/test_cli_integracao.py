@@ -2,9 +2,9 @@
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 from tests.conftest import PROJECT_DIR
 from tests.helpers import (
@@ -49,6 +49,7 @@ def _executar_cli(
         env=env,
         capture_output=True,
         text=True,
+        check=False,
         timeout=30,
     )
 
@@ -143,8 +144,10 @@ class TestCLISubprocesso:
 
         assert docx_saida.is_file()
         assert ler_paragrafos_docx(docx_saida) == [
-            "Prezada {{ Nome_Responsavel }}, o aluno {{ Nome_Aluno }} teve "
-            "{{ Faltas }} faltas em {{ Disciplina }}."
+            (
+                "Prezada {{ Nome_Responsavel }}, o aluno {{ Nome_Aluno }} teve "
+                "{{ Faltas }} faltas em {{ Disciplina }}."
+            )
         ]
 
         renderizado = renderizar_docxtpl(
