@@ -90,14 +90,15 @@ class _GerenciadorGeradorFake:
 
 
 class TestParserCLI:
-    def test_interpreta_subcomando_gerar_template_com_saida_longa(self) -> None:
+    @pytest.mark.parametrize("flag", ["--saida", "-o"])
+    def test_interpreta_subcomando_gerar_template_com_saida(self, flag: str) -> None:
         parser = criar_parser()
         args = parser.parse_args(
             [
                 "gerar-template",
                 "entrada.docx",
                 "dados.xlsx",
-                "--saida",
+                flag,
                 "template.docx",
             ]
         )
@@ -105,20 +106,6 @@ class TestParserCLI:
         assert args.comando == "gerar-template"
         assert args.docx == Path("entrada.docx")
         assert args.xlsx == Path("dados.xlsx")
-        assert args.saida == Path("template.docx")
-
-    def test_interpreta_subcomando_gerar_template_com_alias_curto(self) -> None:
-        parser = criar_parser()
-        args = parser.parse_args(
-            [
-                "gerar-template",
-                "entrada.docx",
-                "dados.xlsx",
-                "-o",
-                "template.docx",
-            ]
-        )
-
         assert args.saida == Path("template.docx")
 
     def test_interpreta_saida_colada_com_igual_e_antes_dos_posicionais(self) -> None:
@@ -193,14 +180,59 @@ class TestParserCLI:
         assert cli.main is main
 
 
+@pytest.fixture
+def fabrica_gerador(
+    mocker: MockerFixture,
+) -> Callable[..., list[_GerenciadorGeradorFake]]:
+    """Substitui `cli.app.criar_gerador`, valida callbacks e retorna instâncias criadas."""
+
+    def _configurar(
+        *,
+        ao_gerar: Callable[
+            [
+                Path,
+                Path,
+                Path,
+                Callable[[EtapaGeracao, str], None] | None,
+                Callable[[int, int, str], None] | None,
+            ],
+            ResultadoGeracao,
+        ]
+        | None = None,
+        erro_ao_entrar: BaseException | None = None,
+        erro_ao_gerar: BaseException | None = None,
+    ) -> list[_GerenciadorGeradorFake]:
+        instancias: list[_GerenciadorGeradorFake] = []
+
+        def _fabricar(
+            *,
+            on_progresso: Callable[[EtapaGeracao, str], None] | None = None,
+            on_retentativa: Callable[[int, int, str], None] | None = None,
+        ) -> _GerenciadorGeradorFake:
+            assert callable(on_progresso)
+            assert callable(on_retentativa)
+            fake = _GerenciadorGeradorFake(
+                on_progresso=on_progresso,
+                on_retentativa=on_retentativa,
+                ao_gerar=ao_gerar,
+                erro_ao_entrar=erro_ao_entrar,
+                erro_ao_gerar=erro_ao_gerar,
+            )
+            instancias.append(fake)
+            return fake
+
+        mocker.patch("cli.app.criar_gerador", side_effect=_fabricar)
+        return instancias
+
+    return _configurar
+
+
 class TestExecucaoMain:
     def test_executa_fluxo_completo_repassa_caminhos_e_imprime_progresso(
         self,
-        mocker: MockerFixture,
+        fabrica_gerador: Callable[..., list[_GerenciadorGeradorFake]],
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        instancias: list[_GerenciadorGeradorFake] = []
-
         def _ao_gerar(
             docx_entrada: Path,
             xlsx_entrada: Path,
@@ -231,20 +263,7 @@ class TestExecucaoMain:
                 tentativas_utilizadas=2,
             )
 
-        def _fabricar_gerador(
-            *,
-            on_progresso: Callable[[EtapaGeracao, str], None] | None = None,
-            on_retentativa: Callable[[int, int, str], None] | None = None,
-        ) -> _GerenciadorGeradorFake:
-            fake = _GerenciadorGeradorFake(
-                on_progresso=on_progresso,
-                on_retentativa=on_retentativa,
-                ao_gerar=_ao_gerar,
-            )
-            instancias.append(fake)
-            return fake
-
-        mock_criar = mocker.patch("cli.app.criar_gerador", side_effect=_fabricar_gerador)
+        instancias = fabrica_gerador(ao_gerar=_ao_gerar)
 
         codigo = main(
             [
@@ -257,7 +276,6 @@ class TestExecucaoMain:
         )
 
         assert codigo == 0
-        mock_criar.assert_called_once()
         assert len(instancias) == 1
         assert instancias[0].entrou is True
         assert instancias[0].saiu is True
@@ -278,16 +296,9 @@ class TestExecucaoMain:
 
     def test_main_aceita_argv_como_tupla(
         self,
-        mocker: MockerFixture,
+        fabrica_gerador: Callable[..., list[_GerenciadorGeradorFake]],
     ) -> None:
-        instancias: list[_GerenciadorGeradorFake] = []
-
-        def _fabricar(**kwargs: Any) -> _GerenciadorGeradorFake:
-            fake = _GerenciadorGeradorFake(**kwargs)
-            instancias.append(fake)
-            return fake
-
-        mocker.patch("cli.app.criar_gerador", side_effect=_fabricar)
+        instancias = fabrica_gerador()
 
         codigo = main(("gerar-template", "a.docx", "b.xlsx", "-o", "c.docx"))
 
@@ -319,17 +330,10 @@ class TestExecucaoMain:
 
     def test_main_usa_sys_argv_quando_argv_for_none(
         self,
-        mocker: MockerFixture,
+        fabrica_gerador: Callable[..., list[_GerenciadorGeradorFake]],
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        instancias: list[_GerenciadorGeradorFake] = []
-
-        def _fabricar(**kwargs: Any) -> _GerenciadorGeradorFake:
-            fake = _GerenciadorGeradorFake(**kwargs)
-            instancias.append(fake)
-            return fake
-
-        mocker.patch("cli.app.criar_gerador", side_effect=_fabricar)
+        instancias = fabrica_gerador()
         monkeypatch.setattr(
             "sys.argv",
             ["cli.py", "gerar-template", "doc.docx", "planilha.xlsx", "-o", "out.docx"],
@@ -344,7 +348,7 @@ class TestExecucaoMain:
 
     def test_on_retentativa_imprime_aviso_em_stderr(
         self,
-        mocker: MockerFixture,
+        fabrica_gerador: Callable[..., list[_GerenciadorGeradorFake]],
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         def _ao_gerar(
@@ -362,18 +366,9 @@ class TestExecucaoMain:
                 tentativas_utilizadas=1,
             )
 
-        mocker.patch(
-            "cli.app.criar_gerador",
-            side_effect=lambda **kwargs: _GerenciadorGeradorFake(
-                on_progresso=kwargs.get("on_progresso"),
-                on_retentativa=kwargs.get("on_retentativa"),
-                ao_gerar=_ao_gerar,
-            ),
-        )
+        fabrica_gerador(ao_gerar=_ao_gerar)
 
-        codigo = main(
-            ["gerar-template", "a.docx", "b.xlsx", "--saida", "c.docx"]
-        )
+        codigo = main(["gerar-template", "a.docx", "b.xlsx", "--saida", "c.docx"])
 
         assert codigo == 0
         captura = capsys.readouterr()
@@ -386,16 +381,11 @@ class TestExecucaoMain:
 class TestTratamentoErrosCLI:
     def test_retorna_codigo_1_para_configuracao_error_ao_criar_gerador(
         self,
-        mocker: MockerFixture,
+        fabrica_gerador: Callable[..., list[_GerenciadorGeradorFake]],
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         mensagem = "Variável LLM_API_KEY não definida."
-        mocker.patch(
-            "cli.app.criar_gerador",
-            side_effect=lambda **kwargs: _GerenciadorGeradorFake(
-                erro_ao_entrar=ConfiguracaoError(mensagem)
-            ),
-        )
+        fabrica_gerador(erro_ao_entrar=ConfiguracaoError(mensagem))
 
         codigo = main(["gerar-template", "a.docx", "b.xlsx", "--saida", "c.docx"])
 
@@ -416,19 +406,12 @@ class TestTratamentoErrosCLI:
     )
     def test_retorna_codigo_1_e_fecha_contexto_quando_gerar_falha(
         self,
-        mocker: MockerFixture,
+        fabrica_gerador: Callable[..., list[_GerenciadorGeradorFake]],
         capsys: pytest.CaptureFixture[str],
         classe_erro: type[Exception],
         mensagem: str,
     ) -> None:
-        instancias: list[_GerenciadorGeradorFake] = []
-
-        def _fabricar(**kwargs: Any) -> _GerenciadorGeradorFake:
-            fake = _GerenciadorGeradorFake(erro_ao_gerar=classe_erro(mensagem))
-            instancias.append(fake)
-            return fake
-
-        mocker.patch("cli.app.criar_gerador", side_effect=_fabricar)
+        instancias = fabrica_gerador(erro_ao_gerar=classe_erro(mensagem))
 
         codigo = main(["gerar-template", "a.docx", "b.xlsx", "--saida", "c.docx"])
 
@@ -441,20 +424,16 @@ class TestTratamentoErrosCLI:
         assert f"Erro: {mensagem}" in captura.err
         assert "Traceback" not in captura.err
 
-    @pytest.mark.parametrize("excecao", [RuntimeError("falha inesperada"), ValueError("dado inválido")])
+    @pytest.mark.parametrize(
+        "excecao",
+        [RuntimeError("falha inesperada"), ValueError("dado inválido")],
+    )
     def test_propaga_excecao_nao_dominio_e_fecha_contexto(
         self,
-        mocker: MockerFixture,
+        fabrica_gerador: Callable[..., list[_GerenciadorGeradorFake]],
         excecao: Exception,
     ) -> None:
-        instancias: list[_GerenciadorGeradorFake] = []
-
-        def _fabricar(**kwargs: Any) -> _GerenciadorGeradorFake:
-            fake = _GerenciadorGeradorFake(erro_ao_gerar=excecao)
-            instancias.append(fake)
-            return fake
-
-        mocker.patch("cli.app.criar_gerador", side_effect=_fabricar)
+        instancias = fabrica_gerador(erro_ao_gerar=excecao)
 
         with pytest.raises(type(excecao), match=str(excecao)):
             main(["gerar-template", "a.docx", "b.xlsx", "--saida", "c.docx"])
@@ -465,17 +444,10 @@ class TestTratamentoErrosCLI:
 
     def test_retorna_codigo_130_e_fecha_contexto_quando_interrompido_em_gerar(
         self,
-        mocker: MockerFixture,
+        fabrica_gerador: Callable[..., list[_GerenciadorGeradorFake]],
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        instancias: list[_GerenciadorGeradorFake] = []
-
-        def _fabricar(**kwargs: Any) -> _GerenciadorGeradorFake:
-            fake = _GerenciadorGeradorFake(erro_ao_gerar=KeyboardInterrupt())
-            instancias.append(fake)
-            return fake
-
-        mocker.patch("cli.app.criar_gerador", side_effect=_fabricar)
+        instancias = fabrica_gerador(erro_ao_gerar=KeyboardInterrupt())
 
         codigo = main(["gerar-template", "a.docx", "b.xlsx", "--saida", "c.docx"])
 

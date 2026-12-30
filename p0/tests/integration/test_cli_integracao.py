@@ -13,7 +13,7 @@ from tests.helpers import (
     ler_paragrafos_docx,
     renderizar_docxtpl,
 )
-from tests.integration.conftest import ServidorMockLLM
+from tests.integration.conftest import _VARIAVEIS_PROXY, ServidorMockLLM
 
 _CHAVES_AMBIENTE_REMOVIDAS = (
     "PYTHONPATH",
@@ -24,14 +24,8 @@ _CHAVES_AMBIENTE_REMOVIDAS = (
     "LLM_TIMEOUT",
     "LLM_VERIFY_SSL",
     "LLM_REASONING_EFFORT",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "ALL_PROXY",
-    "NO_PROXY",
-    "http_proxy",
-    "https_proxy",
-    "all_proxy",
-    "no_proxy",
+    *_VARIAVEIS_PROXY,
+    *(v.lower() for v in _VARIAVEIS_PROXY),
 )
 
 
@@ -57,6 +51,35 @@ def _executar_cli(
         text=True,
         timeout=30,
     )
+
+
+def _executar_gerar_template(
+    docx_entrada: Path,
+    xlsx_entrada: Path,
+    docx_saida: Path,
+    *,
+    cwd: Path,
+    env: dict[str, str],
+    flag: str = "--saida",
+) -> subprocess.CompletedProcess[str]:
+    return _executar_cli(
+        ["gerar-template", str(docx_entrada), str(xlsx_entrada), flag, str(docx_saida)],
+        cwd=cwd,
+        env=env,
+    )
+
+
+def _criar_arquivos_minimos(
+    pasta: Path,
+    *,
+    texto_docx: str = "Olá Maria.",
+    coluna: str = "Nome",
+    valor: str = "Maria",
+) -> tuple[Path, Path, Path]:
+    docx_entrada = criar_docx(pasta / "base.docx", [texto_docx])
+    xlsx_entrada = criar_xlsx(pasta / "dados.xlsx", [[coluna], [valor]])
+    docx_saida = pasta / "saida.docx"
+    return docx_entrada, xlsx_entrada, docx_saida
 
 
 class TestCLISubprocesso:
@@ -188,18 +211,12 @@ class TestCLISubprocesso:
         assert ler_paragrafos_docx(docx_saida) == ["Aluno: {{ Nome_Aluno }}."]
 
     def test_retorna_erro_amigavel_sem_configuracao_llm(self, tmp_path: Path) -> None:
-        docx_entrada = criar_docx(tmp_path / "base.docx", ["Olá Maria."])
-        xlsx_entrada = criar_xlsx(tmp_path / "dados.xlsx", [["Nome"], ["Maria"]])
-        docx_saida = tmp_path / "saida.docx"
+        docx_entrada, xlsx_entrada, docx_saida = _criar_arquivos_minimos(tmp_path)
 
-        resultado = _executar_cli(
-            [
-                "gerar-template",
-                str(docx_entrada),
-                str(xlsx_entrada),
-                "--saida",
-                str(docx_saida),
-            ],
+        resultado = _executar_gerar_template(
+            docx_entrada,
+            xlsx_entrada,
+            docx_saida,
             cwd=tmp_path,
             env=_ambiente_limpo(),
         )
@@ -219,14 +236,10 @@ class TestCLISubprocesso:
         xlsx_entrada = criar_xlsx(tmp_path / "dados.xlsx", [["Nome"], ["Maria"]])
         docx_saida = tmp_path / "saida.docx"
 
-        resultado = _executar_cli(
-            [
-                "gerar-template",
-                str(tmp_path / "inexistente.docx"),
-                str(xlsx_entrada),
-                "--saida",
-                str(docx_saida),
-            ],
+        resultado = _executar_gerar_template(
+            tmp_path / "inexistente.docx",
+            xlsx_entrada,
+            docx_saida,
             cwd=tmp_path,
             env=_ambiente_limpo(
                 LLM_API_KEY="sk-teste-cli",
@@ -247,19 +260,13 @@ class TestCLISubprocesso:
         tmp_path: Path,
         servidor_http: ServidorMockLLM,
     ) -> None:
-        docx_entrada = criar_docx(tmp_path / "base.docx", ["Olá Maria."])
-        xlsx_entrada = criar_xlsx(tmp_path / "dados.xlsx", [["Nome"], ["Maria"]])
-        docx_saida = tmp_path / "saida.docx"
+        docx_entrada, xlsx_entrada, docx_saida = _criar_arquivos_minimos(tmp_path)
         servidor_http.enfileirar_erro(401, "Chave inválida")
 
-        resultado = _executar_cli(
-            [
-                "gerar-template",
-                str(docx_entrada),
-                str(xlsx_entrada),
-                "--saida",
-                str(docx_saida),
-            ],
+        resultado = _executar_gerar_template(
+            docx_entrada,
+            xlsx_entrada,
+            docx_saida,
             cwd=tmp_path,
             env=_ambiente_limpo(
                 LLM_API_KEY="sk-segredo-invalido",
@@ -297,14 +304,10 @@ class TestCLISubprocesso:
         docx_saida = pasta_saida / "template final.docx"
         servidor_http.enfileirar_sucesso(json.dumps({"Sofia Alves": "Nome_Aluno"}))
 
-        resultado = _executar_cli(
-            [
-                "gerar-template",
-                str(docx_entrada),
-                str(xlsx_entrada),
-                "--saida",
-                str(docx_saida),
-            ],
+        resultado = _executar_gerar_template(
+            docx_entrada,
+            xlsx_entrada,
+            docx_saida,
             cwd=tmp_path,
             env=_ambiente_limpo(
                 LLM_API_KEY="sk-teste-cli",
@@ -322,17 +325,12 @@ class TestCLISubprocesso:
         tmp_path: Path,
         servidor_http: ServidorMockLLM,
     ) -> None:
-        docx_entrada = criar_docx(tmp_path / "base.docx", ["Olá Maria."])
-        xlsx_entrada = criar_xlsx(tmp_path / "dados.xlsx", [["Nome"], ["Maria"]])
+        docx_entrada, xlsx_entrada, _ = _criar_arquivos_minimos(tmp_path)
 
-        resultado = _executar_cli(
-            [
-                "gerar-template",
-                str(docx_entrada),
-                str(xlsx_entrada),
-                "--saida",
-                str(docx_entrada),
-            ],
+        resultado = _executar_gerar_template(
+            docx_entrada,
+            xlsx_entrada,
+            docx_entrada,
             cwd=tmp_path,
             env=_ambiente_limpo(
                 LLM_API_KEY="sk-teste-cli",
@@ -351,13 +349,19 @@ class TestCLISubprocesso:
         assert "Traceback" not in resultado.stderr
         assert servidor_http.requisicoes == []
 
-    def test_exibe_ajuda_e_codigo_2_para_uso_incompleto(self, tmp_path: Path) -> None:
-        ajuda = _executar_cli(["--help"], cwd=tmp_path, env=_ambiente_limpo())
-        assert ajuda.returncode == 0
-        assert "gerar-template" in ajuda.stdout
+    def test_exibe_ajuda_com_help(self, tmp_path: Path) -> None:
+        resultado = _executar_cli(["--help"], cwd=tmp_path, env=_ambiente_limpo())
 
-        incompleto = _executar_cli([], cwd=tmp_path, env=_ambiente_limpo())
-        assert incompleto.returncode == 2
+        assert resultado.returncode == 0
+        assert resultado.stderr == ""
+        assert "gerar-template" in resultado.stdout
+
+    def test_retorna_codigo_2_para_uso_incompleto(self, tmp_path: Path) -> None:
+        resultado = _executar_cli([], cwd=tmp_path, env=_ambiente_limpo())
+
+        assert resultado.returncode == 2
+        assert resultado.stdout == ""
+        assert resultado.stderr.strip() != ""
 
     def test_carrega_configuracao_do_arquivo_env_no_diretorio_de_trabalho(
         self,
@@ -368,19 +372,18 @@ class TestCLISubprocesso:
             f"LLM_API_KEY=sk-via-dotenv\nLLM_BASE_URL={servidor_http.base_url}\nLLM_TIMEOUT=5\n",
             encoding="utf-8",
         )
-        docx_entrada = criar_docx(tmp_path / "base.docx", ["Aluno: Lucas."])
-        xlsx_entrada = criar_xlsx(tmp_path / "dados.xlsx", [["Nome_Aluno"], ["Ana"]])
-        docx_saida = tmp_path / "saida.docx"
+        docx_entrada, xlsx_entrada, docx_saida = _criar_arquivos_minimos(
+            tmp_path,
+            texto_docx="Aluno: Lucas.",
+            coluna="Nome_Aluno",
+            valor="Ana",
+        )
         servidor_http.enfileirar_sucesso(json.dumps({"Lucas": "Nome_Aluno"}))
 
-        resultado = _executar_cli(
-            [
-                "gerar-template",
-                str(docx_entrada),
-                str(xlsx_entrada),
-                "--saida",
-                str(docx_saida),
-            ],
+        resultado = _executar_gerar_template(
+            docx_entrada,
+            xlsx_entrada,
+            docx_saida,
             cwd=tmp_path,
             env=_ambiente_limpo(),
         )
@@ -403,21 +406,20 @@ class TestCLISubprocesso:
         tmp_path: Path,
         servidor_http: ServidorMockLLM,
     ) -> None:
-        docx_entrada = criar_docx(tmp_path / "base.docx", ["Aluna: Beatriz."])
-        xlsx_entrada = criar_xlsx(tmp_path / "dados.xlsx", [["Nome_Aluno"], ["Carlos"]])
-        docx_saida = tmp_path / "saida.docx"
+        docx_entrada, xlsx_entrada, docx_saida = _criar_arquivos_minimos(
+            tmp_path,
+            texto_docx="Aluna: Beatriz.",
+            coluna="Nome_Aluno",
+            valor="Carlos",
+        )
 
         for _ in range(3):
             servidor_http.enfileirar_sucesso(json.dumps({"Beatriz": "Coluna_Inexistente"}))
 
-        resultado = _executar_cli(
-            [
-                "gerar-template",
-                str(docx_entrada),
-                str(xlsx_entrada),
-                "--saida",
-                str(docx_saida),
-            ],
+        resultado = _executar_gerar_template(
+            docx_entrada,
+            xlsx_entrada,
+            docx_saida,
             cwd=tmp_path,
             env=_ambiente_limpo(
                 LLM_API_KEY="sk-teste-cli",
